@@ -42,6 +42,25 @@ login) pode escapar: nesse caso, junte o domínio à lista.
 Se dois bloqueios de internet estiverem ativos ao
 mesmo tempo, só passa o que os dois permitem.
 
+**Conteúdo adulto, com exceções:** na app escolha "Conteúdo adulto" (no
+Terminal, o site `adulto`) e adicione os sites que devem continuar a abrir.
+Ficam bloqueados todos os sites de uma lista com ~77 mil domínios de conteúdo
+adulto ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), extensão
+"porn", licença MIT), embutida no programa: funciona sem internet e não há um
+ficheiro que se possa apagar. O resto da internet funciona normalmente. Cada
+exceção abre o domínio e todos os subdomínios. A lista vai só para o
+`/etc/hosts` (o DNS seguro dos navegadores e o iCloud Private Relay ficam
+bloqueados, como em qualquer bloqueio), por isso um site muito recente ou
+desconhecido pode escapar: bloqueie-o à parte. Para atualizar a lista:
+`make adulto`.
+
+```sh
+# Sempre: todo o conteúdo adulto, menos ivyflash.com…
+focolock agendar --dias todos --das 00:00 --ate 00:00 --nome adulto --exceto ivyflash.com adulto   # 00:00-00:00 = dia inteiro
+# …e ivyflash.com só 20 min de manhã e 20 min à noite
+focolock temporizador --periodos 06:00-12:00=20,18:00-23:59=20 --nome ivyflash ivyflash.com
+```
+
 **Temporizador:** os sites ficam sempre bloqueados. Em cada período do dia
 pode desbloqueá-los uma única vez, durante os minutos definidos; depois voltam
 a bloquear sozinhos. Não dá para pausar nem repetir, e conta a hora confiável

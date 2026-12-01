@@ -1,8 +1,12 @@
 package enforce
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pedroivy/focolock/internal/sites"
 )
 
 const original = "127.0.0.1 localhost\n255.255.255.255 broadcasthost\n::1 localhost\n"
@@ -78,5 +82,47 @@ func TestRenderPFExceptionsWithoutIPsYet(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("faltou %q em:\n%s", want, got)
 		}
+	}
+}
+
+func TestApplyAdult(t *testing.T) {
+	dir := t.TempDir()
+	hf := filepath.Join(dir, "hosts")
+	if err := os.WriteFile(hf, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := &Enforcer{HostsFile: hf}
+	read := func() string { b, _ := os.ReadFile(hf); return string(b) }
+
+	e.Apply([]string{sites.Adult}, nil, []string{"xhamster.com"})
+	h := read()
+	for _, want := range []string{"127.0.0.1 localhost", "0.0.0.0 pornhub.com\n", "0.0.0.0 dns.google\n"} {
+		if !strings.Contains(h, want) {
+			t.Fatalf("falta %q", want)
+		}
+	}
+	if strings.Contains(h, " xhamster.com\n") || strings.Contains(h, " www.xhamster.com\n") {
+		t.Fatal("exceção não devia estar bloqueada")
+	}
+
+	// Alguém apaga a secção: volta no ciclo seguinte (mesmo com a cache).
+	if err := os.WriteFile(hf, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.Apply([]string{sites.Adult}, nil, []string{"xhamster.com"})
+	if !strings.Contains(read(), "0.0.0.0 pornhub.com\n") {
+		t.Fatal("bloqueio devia voltar")
+	}
+
+	// Mudar a exceção muda o ficheiro.
+	e.Apply([]string{sites.Adult}, nil, nil)
+	if !strings.Contains(read(), "0.0.0.0 xhamster.com\n") {
+		t.Fatal("sem exceção, xhamster.com devia estar bloqueado")
+	}
+
+	// Fim do bloqueio: o hosts volta ao original.
+	e.Apply(nil, nil, nil)
+	if got := read(); got != "127.0.0.1 localhost\n" {
+		t.Fatalf("hosts = %q", got)
 	}
 }

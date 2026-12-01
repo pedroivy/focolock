@@ -25,7 +25,7 @@ var forbidden = map[string]bool{
 const Internet = "*"
 
 // Normalize aceita "https://www.YouTube.com/watch?v=1" e devolve "youtube.com".
-// "internet" ou "*" viram Internet.
+// "internet" ou "*" viram Internet; "adulto" vira Adult.
 func Normalize(raw string) (string, error) {
 	s := strings.TrimSpace(strings.ToLower(raw))
 	if s == "" {
@@ -33,6 +33,10 @@ func Normalize(raw string) (string, error) {
 	}
 	if s == Internet || s == "internet" || s == "toda a internet" {
 		return Internet, nil
+	}
+	switch s {
+	case Adult, "adulto", "adult", "conteudo adulto", "conteúdo adulto", "sites adultos", "porno", "porn":
+		return Adult, nil
 	}
 	if !strings.Contains(s, "://") {
 		s = "http://" + s
@@ -74,18 +78,19 @@ func NormalizeAll(raw []string) ([]string, error) {
 	return out, nil
 }
 
-// NormalizeAllow normaliza as exceções ao bloqueio de toda a internet. Só faz
-// sentido se sites contiver Internet; a lista pode ser vazia.
+// NormalizeAllow normaliza as exceções ao bloqueio de toda a internet ou do
+// conteúdo adulto. Só faz sentido se sites contiver Internet ou Adult; a
+// lista pode ser vazia.
 func NormalizeAllow(sites, raw []string) ([]string, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	internet := false
+	special := false
 	for _, s := range sites {
-		internet = internet || s == Internet
+		special = special || s == Internet || s == Adult
 	}
-	if !internet {
-		return nil, fmt.Errorf("exceções só existem no bloqueio de toda a internet")
+	if !special {
+		return nil, fmt.Errorf("exceções só existem no bloqueio de toda a internet ou do conteúdo adulto")
 	}
 	seen := map[string]bool{}
 	var out []string
@@ -94,8 +99,8 @@ func NormalizeAllow(sites, raw []string) ([]string, error) {
 		if err != nil && !strings.Contains(err.Error(), "não pode ser bloqueado") {
 			return nil, err
 		}
-		if h == Internet {
-			return nil, fmt.Errorf("a exceção não pode ser toda a internet")
+		if h == Internet || h == Adult {
+			return nil, fmt.Errorf("a exceção tem de ser um site")
 		}
 		if h == "" || forbidden[h] {
 			continue // nunca são bloqueados, não precisam de exceção
@@ -117,7 +122,7 @@ func Expand(domains []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, d := range domains {
-		if d == Internet {
+		if d == Internet || d == Adult {
 			continue
 		}
 		for _, p := range commonSubdomains {

@@ -231,10 +231,13 @@ function toast(msg, err) {
 }
 
 // Aceita "https://www.youtube.com/watch?v=x", "youtube.com", "*.x.com".
+// "internet" bloqueia toda a internet e "adulto" todo o conteúdo adulto.
+const label = (s) => s === "*" ? "Toda a internet" : s === "+adulto" ? "Conteúdo adulto" : s;
 function normalize(raw) {
   let s = raw.trim().toLowerCase();
   if (!s) return null;
   if (s === "*" || s === "internet") return "*";
+  if (["+adulto", "adulto", "adult", "conteúdo adulto", "conteudo adulto"].includes(s)) return "+adulto";
   if (!s.includes("://")) s = "http://" + s;
   try {
     let h = new URL(s).hostname.replace(/^\*\./, "").replace(/^www\./, "").replace(/\.$/, "");
@@ -257,7 +260,7 @@ function renderChips(el, list, onChange) {
   el.replaceChildren(...list.map((s) => {
     const c = document.createElement("span");
     c.className = "chip";
-    c.textContent = s === "*" ? "Toda a internet" : s;
+    c.textContent = label(s);
     const x = document.createElement("button");
     x.type = "button"; x.textContent = "×"; x.title = "Tirar";
     x.onclick = () => { list.splice(list.indexOf(s), 1); onChange(); };
@@ -342,7 +345,7 @@ function render() {
     const it = document.createElement("div");
     it.className = "item";
     it.innerHTML = `<div class="what"><div class="sites"></div><div class="meta"></div></div><div class="timer"></div>`;
-    it.querySelector(".sites").textContent = l.sites.map((x) => x === "*" ? "Toda a internet" : x).join(", ");
+    it.querySelector(".sites").textContent = l.sites.map(label).join(", ");
     it.querySelector(".meta").textContent = "até " + fmtEnd(new Date(l.end));
     it.querySelector(".timer").dataset.end = l.end;
     return it;
@@ -354,7 +357,7 @@ function render() {
     it.className = "item";
     const on = active.length && s.sites.some((x) => active.includes(x)) && isScheduleActive(s);
     it.innerHTML = `<span class="dot${on ? " on" : ""}"></span><div class="what"><div class="sites"></div><div class="meta"></div></div>`;
-    it.querySelector(".sites").textContent = (s.name ? s.name + " · " : "") + s.sites.map((x) => x === "*" ? "Toda a internet" : x).join(", ");
+    it.querySelector(".sites").textContent = (s.name ? s.name + " · " : "") + s.sites.map(label).join(", ");
     const days = (s.days || []).map((d) => DAY_NAMES[d]).join(", ");
     let meta = `${days} · ${hhmm(s.from)}–${hhmm(s.to)}`;
     if (s.remove_after) meta += ` · sai ${fmtEnd(new Date(s.remove_after))}`;

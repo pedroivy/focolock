@@ -35,7 +35,8 @@ const (
 type Request struct {
 	Cmd   string   `json:"cmd"`
 	Sites []string `json:"sites,omitempty"`
-	// Allow: com Sites = ["*"] (toda a internet), sites que continuam acessíveis.
+	// Allow: com Sites = ["*"] (toda a internet) ou ["+adulto"] (conteúdo
+	// adulto), sites que continuam acessíveis.
 	Allow []string `json:"allow,omitempty"`
 
 	// lock: duração OU horário de término "HH:MM" (próxima ocorrência, no fuso TZ).
@@ -68,14 +69,16 @@ type Period struct {
 }
 
 type Response struct {
-	OK      bool         `json:"ok"`
-	Error   string       `json:"error,omitempty"`
-	Message string       `json:"message,omitempty"`
-	Now     time.Time    `json:"now"`
-	Active  []string     `json:"active,omitempty"`
-	Allow   []string     `json:"allow,omitempty"` // exceções ativas ao bloqueio da internet
-	Guarded bool         `json:"guarded"`
-	State   *state.State `json:"state,omitempty"`
+	OK      bool      `json:"ok"`
+	Error   string    `json:"error,omitempty"`
+	Message string    `json:"message,omitempty"`
+	Now     time.Time `json:"now"`
+	Active  []string  `json:"active,omitempty"`
+	Allow   []string  `json:"allow,omitempty"` // exceções ativas ao bloqueio da internet
+	// AdultAllow: exceções ativas ao bloqueio do conteúdo adulto.
+	AdultAllow []string     `json:"adultAllow,omitempty"`
+	Guarded    bool         `json:"guarded"`
+	State      *state.State `json:"state,omitempty"`
 }
 
 // Call envia uma requisição ao daemon.

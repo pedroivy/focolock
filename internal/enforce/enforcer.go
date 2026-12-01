@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,11 +42,21 @@ type Enforcer struct {
 
 	lastDomains []string
 	lastAllow   []string
-	lastPF      string
-	ips         []string
-	ipsAt       time.Time
-	allowIPs    []string
-	allowAt     time.Time
+	// Conteúdo adulto: a lista (~150 mil nomes) só é filtrada de novo quando
+	// as exceções mudam.
+	lastAdultAllow []string
+	adultHosts     []string
+	adultReady     bool
+	// Último /etc/hosts escrito/conferido: se as regras e o ficheiro (tamanho
+	// e data) não mudaram, não é preciso lê-lo e compará-lo outra vez.
+	hostsKey  string
+	hostsSize int64
+	hostsMod  time.Time
+	lastPF    string
+	ips       []string
+	ipsAt     time.Time
+	allowIPs  []string
+	allowAt   time.Time
 
 	dynMu  sync.Mutex
 	dynIPs map[string]map[string]bool // exceção -> IPs vistos pelo DNSProxy
@@ -174,8 +185,13 @@ func (e *Enforcer) allowSet(static, domains []string) []string {
 }
 
 // Apply bloqueia domains. Se domains contiver sites.Internet, allow são os
-// sites que continuam acessíveis.
-func (e *Enforcer) Apply(domains, allow []string) {
+// sites que continuam acessíveis. Se contiver sites.Adult, bloqueia a lista
+// de sites de conteúdo adulto menos adultAllow.
+//
+// A lista de conteúdo adulto vai só para o /etc/hosts (e o DNS seguro dos
+// navegadores fica bloqueado, como em qualquer bloqueio): resolver os IPs de
+// ~150 mil nomes para o firewall seria lento e inútil.
+func (e *Enforcer) Apply(domains, allow, adultAllow []string) {
 	changed := !slices.Equal(domains, e.lastDomains)
 	blockAll := slices.Contains(domains, sites.Internet)
 	wasBlockingAll := slices.Contains(e.lastDomains, sites.Internet)
@@ -186,6 +202,19 @@ func (e *Enforcer) Apply(domains, allow []string) {
 	var hosts []string
 	if len(domains) > 0 {
 		hosts = append(sites.Expand(domains), sites.DoHHosts...)
+	}
+	adultChanged := false
+	if slices.Contains(domains, sites.Adult) {
+		if !e.adultReady || !slices.Equal(adultAllow, e.lastAdultAllow) {
+			e.adultHosts, e.adultReady = sites.AdultHosts(adultAllow), true
+			adultChanged = true
+		}
+		hosts = append(hosts, e.adultHosts...)
+	} else {
+		adultAllow = nil
+		if e.adultReady {
+			e.adultHosts, e.adultReady = nil, false
+		}
 	}
 
 	var allowDomains []string
@@ -203,7 +232,8 @@ func (e *Enforcer) Apply(domains, allow []string) {
 	}
 	resolversChanged := e.ResolverDir != "" && writeResolvers(e.ResolverDir, allowDomains)
 
-	if e.writeHosts(hosts) || changed || resolversChanged {
+	hostsKey := strings.Join(domains, ",") + "\x00" + strings.Join(adultAllow, ",")
+	if e.writeHosts(hosts, hostsKey) || changed || resolversChanged {
 		flushDNS()
 	}
 
@@ -246,18 +276,32 @@ func (e *Enforcer) Apply(domains, allow []string) {
 			e.lastAllowIPs = allowIPs
 		}
 	}
-	if changed || allowChanged {
-		log.Printf("sites bloqueados agora: %v (exceções: %v)", domains, allow)
+	if changed || allowChanged || adultChanged {
+		log.Printf("sites bloqueados agora: %v (exceções: %v; exceções ao conteúdo adulto: %v)", domains, allow, adultAllow)
 	}
-	e.lastDomains, e.lastAllow = domains, allow
+	e.lastDomains, e.lastAllow, e.lastAdultAllow = domains, allow, adultAllow
 }
 
 // writeHosts reescreve o /etc/hosts só se o conteúdo divergir. Retorna true se escreveu.
-func (e *Enforcer) writeHosts(hosts []string) bool {
+// key identifica as regras que geraram hosts: com a mesma key e o ficheiro
+// intacto desde a última vez (tamanho e data iguais), não há nada a fazer.
+func (e *Enforcer) writeHosts(hosts []string, key string) bool {
 	path := e.HostsFile
 	if path == "" {
 		path = HostsPath
 	}
+	if key == e.hostsKey && e.hostsKey != "" {
+		if fi, err := os.Stat(path); err == nil && fi.Size() == e.hostsSize && fi.ModTime().Equal(e.hostsMod) {
+			return false
+		}
+	}
+	defer func() {
+		if fi, err := os.Stat(path); err == nil {
+			e.hostsKey, e.hostsSize, e.hostsMod = key, fi.Size(), fi.ModTime()
+		} else {
+			e.hostsKey = ""
+		}
+	}()
 	cur, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		log.Printf("hosts: %v", err)
