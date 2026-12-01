@@ -66,6 +66,12 @@ func TestDailyBudgetWithWatcher(t *testing.T) {
 	if !strings.Contains(read(), "0.0.0.0 chatgpt.com\n") {
 		t.Fatal("esgotado devia bloquear")
 	}
+	if r := d.watchReport(nil, api.Request{Host: "chatgpt.com", Readable: true}); !r.Leave {
+		t.Fatal("o vigia devia tirar o site esgotado do ecrã")
+	}
+	if r := d.watchReport(nil, api.Request{Host: "github.com", Readable: true}); r.Leave {
+		t.Fatal("outro site não deve sair")
+	}
 
 	// Browser que não dá para ler (ex.: Firefox): falha fechada.
 	d.st.Budgets[0].Used[d.st.Budgets[0].Day(now)] = 0

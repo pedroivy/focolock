@@ -103,7 +103,10 @@ type Response struct {
 	Watcher *WatcherStatus `json:"watcher,omitempty"`
 	// Track (resposta ao vigia): há limites diários; sem eles o vigia só
 	// diz que está vivo, sem ler o browser.
-	Track   bool         `json:"track,omitempty"`
+	Track bool `json:"track,omitempty"`
+	// Leave (resposta ao vigia): o site à frente acabou os minutos de hoje;
+	// o vigia troca o separador pela página de limite atingido.
+	Leave   bool         `json:"leave,omitempty"`
 	Guarded bool         `json:"guarded"`
 	State   *state.State `json:"state,omitempty"`
 }

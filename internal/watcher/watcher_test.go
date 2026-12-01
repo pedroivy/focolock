@@ -3,6 +3,8 @@ package watcher
 import (
 	"errors"
 	"testing"
+
+	"github.com/pedroivy/focolock/internal/api"
 )
 
 type fake struct {
@@ -11,13 +13,18 @@ type fake struct {
 	url      string
 	noWindow bool
 	urlErr   error
+	left     string
 }
 
-func (f fake) FrontApp() (string, error) { return f.app, f.appErr }
-func (f fake) TabURL(string, Kind) (string, bool, error) {
+func (f *fake) FrontApp() (string, error) { return f.app, f.appErr }
+func (f *fake) TabURL(string, Kind) (string, bool, error) {
 	return f.url, f.noWindow, f.urlErr
 }
-func (f fake) IdleSeconds() int { return 7 }
+func (f *fake) IdleSeconds() int { return 7 }
+func (f *fake) Leave(_ string, _ Kind, to string) error {
+	f.left = to
+	return nil
+}
 
 func TestObserve(t *testing.T) {
 	cases := []struct {
@@ -37,9 +44,22 @@ func TestObserve(t *testing.T) {
 		{"about:blank", fake{app: "com.google.Chrome", url: "about:blank"}, "", true},
 	}
 	for _, c := range cases {
-		r := Observe(c.p)
+		r := Observe(&c.p)
 		if r.Host != c.host || r.Readable != c.readable || r.Idle != 7 {
 			t.Errorf("%s: %+v", c.name, r)
 		}
+	}
+}
+
+func TestAfterReportLeaves(t *testing.T) {
+	f := &fake{}
+	req := api.Request{App: "com.google.Chrome", Host: "gemini.google.com", Readable: true}
+	AfterReport(f, req, &api.Response{OK: true})
+	if f.left != "" {
+		t.Fatal("com saldo não devia sair")
+	}
+	AfterReport(f, req, &api.Response{OK: true, Leave: true})
+	if f.left != "http://127.0.0.1:47811/limite?site=gemini.google.com" {
+		t.Fatalf("left = %q", f.left)
 	}
 }
