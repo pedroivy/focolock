@@ -100,3 +100,29 @@ func TestAdultAllDaySchedule(t *testing.T) {
 		}
 	}
 }
+
+// Um horário de dia inteiro sai 24 horas depois do pedido de remoção (antes
+// nunca saía, porque está sempre numa janela ativa).
+func TestAllDayScheduleCanBeRemoved(t *testing.T) {
+	sc := Schedule{ID: "a", Sites: []string{sites.Adult}, Days: []time.Weekday{0, 1, 2, 3, 4, 5, 6}, From: 0, To: 0, TZ: "America/Sao_Paulo"}
+	st := &State{Schedules: []Schedule{sc}}
+	asked := at(5, 10, 0)
+	if _, err := st.RequestRemoval("a", asked); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.ActiveSites(asked.Add(23 * time.Hour)); len(got) != 1 {
+		t.Fatalf("ainda devia bloquear: %v", got)
+	}
+	if got := st.ActiveSites(asked.Add(24 * time.Hour)); len(got) != 0 {
+		t.Fatalf("devia ter saído: %v", got)
+	}
+	// Um horário normal continua a não sair a meio da janela.
+	w := workday()
+	st2 := &State{Schedules: []Schedule{w}}
+	if _, err := st2.RequestRemoval("a", at(5, 10, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if !w.WindowActive(at(6, 10, 0)) || len(st2.ActiveSites(at(6, 10, 0))) == 0 {
+		t.Fatal("horário normal não sai a meio da janela")
+	}
+}

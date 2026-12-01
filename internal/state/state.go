@@ -211,8 +211,15 @@ func intersectDelays(a, b []ScheduleDelay) []ScheduleDelay {
 }
 
 // Removed diz se o agendamento já pode ser descartado.
+// Removed: a remoção pedida já vale. Nunca acaba um bloqueio a meio da
+// janela de hoje — exceto num horário de dia inteiro (das 00:00 às 00:00),
+// que está sempre numa janela: aí vale 24 horas depois do pedido, como nos
+// temporizadores. Sem isto, um bloqueio de dia inteiro nunca podia sair.
 func (s Schedule) Removed(now time.Time) bool {
-	return s.RemoveAfter != nil && !now.Before(*s.RemoveAfter) && !s.WindowActive(now)
+	if s.RemoveAfter == nil || now.Before(*s.RemoveAfter) {
+		return false
+	}
+	return s.From == s.To || !s.WindowActive(now)
 }
 
 func (s Schedule) Active(now time.Time) bool {

@@ -677,6 +677,7 @@ struct ContentView: View {
                         }
                         LockCard()
                         ActiveCard()
+                        AdultCard()
                         SchedulesCard()
                         TimersCard()
                     }
@@ -1093,6 +1094,7 @@ struct NewScheduleView: View {
 struct TimersCard: View {
     @EnvironmentObject var model: Model
     @State private var showNew = false
+    @State private var showDaily = false
     @State private var removing: TimerDTO?
     @State private var using: (TimerDTO, Int)?
     @State private var emergency: TimerDTO?
@@ -1146,15 +1148,25 @@ struct TimersCard: View {
                     }
                 }
             }
-            Button {
-                showNew = true
-            } label: {
-                Label("Novo temporizador", systemImage: "plus")
+            HStack(spacing: 16) {
+                Button {
+                    showDaily = true
+                } label: {
+                    Label("Limite por dia", systemImage: "timer")
+                }
+                Button {
+                    showNew = true
+                } label: {
+                    Label("Temporizador com períodos", systemImage: "plus")
+                }
             }
             .buttonStyle(.link)
         }
         .sheet(isPresented: $showNew) {
             NewTimerView().environmentObject(model)
+        }
+        .sheet(isPresented: $showDaily) {
+            DailyLimitView().environmentObject(model)
         }
         .alert("Usar a pausa de emergência?",
                isPresented: Binding(get: { emergency != nil }, set: { if !$0 { emergency = nil } }),
@@ -1306,5 +1318,423 @@ struct NewTimerView: View {
         } message: {
             Text("Fica bloqueado a partir de agora, com pausas em:\n\(summary)\nPara remover, demora 24 horas.")
         }
+    }
+}
+
+// MARK: - Conteúdo adulto e limites por dia
+
+/// Nome dos temporizadores criados no cartão "Conteúdo adulto".
+let adultTimerPrefix = "Adulto · "
+
+extension Model {
+    /// Bloqueio de todo o conteúdo adulto: dia inteiro (00:00–00:00), todos os dias.
+    func addAdultBlock(allow: [String]) async -> Bool {
+        await addSchedule(sites: [adult], allow: allow, days: [1, 2, 3, 4, 5, 6, 0],
+                          from: "00:00", to: "00:00", name: "Conteúdo adulto")
+    }
+
+    /// Muda as exceções: cria o bloqueio novo e pede a remoção dos antigos.
+    /// Só passa o que todos os bloqueios permitem, por isso tirar uma exceção
+    /// vale já e acrescentar só vale quando os antigos saírem (24 horas).
+    func replaceAdultBlock(old: [SchedDTO], allow: [String]) async -> Bool {
+        guard await addAdultBlock(allow: allow) else { return false }
+        for s in old { await removeSchedule(s.id) }
+        await refresh()
+        return true
+    }
+
+    /// Limite por dia: o site fica sempre bloqueado, com N minutos por dia
+    /// (usados de uma vez, no cartão Temporizador).
+    func addDailyLimit(site: String, minutes: Int, adultSite: Bool) async -> Bool {
+        await addTimer(sites: [site], allow: [],
+                       periods: [["from": "00:00", "to": "23:59", "minutes": minutes]],
+                       name: (adultSite ? adultTimerPrefix : "") + site)
+    }
+}
+
+struct AdultCard: View {
+    @EnvironmentObject var model: Model
+    @State private var showSetup = false
+    @State private var adding: AddMode?
+    @State private var dropping: String?
+    @State private var turningOff = false
+
+    enum AddMode: String, Identifiable {
+        case free, limited
+        var id: String { rawValue }
+    }
+
+    private var schedules: [SchedDTO] { (model.resp?.state?.schedules ?? []).filter { $0.sites.contains(adult) } }
+    /// O bloqueio atual: horários de conteúdo adulto sem pedido de remoção.
+    private var current: [SchedDTO] { schedules.filter { $0.removeAfter == nil } }
+    /// Abrem agora sem limite: só o que todos os bloqueios permitem.
+    private var freeNow: [String] {
+        guard let first = schedules.first else { return [] }
+        return schedules.dropFirst().reduce(Set(first.allow ?? [])) { $0.intersection($1.allow ?? []) }.sorted()
+    }
+    /// Exceções do bloqueio mais recente que ainda esperam pelas 24 horas.
+    private var freeLater: [String] { (current.last?.allow ?? []).filter { !freeNow.contains($0) }.sorted() }
+    private var limited: [TimerDTO] {
+        (model.resp?.state?.timers ?? []).filter { $0.name.hasPrefix(adultTimerPrefix) && $0.removeAfter == nil }
+    }
+
+    var body: some View {
+        Card(title: "Conteúdo adulto") {
+            if current.isEmpty {
+                Text(verbatim: schedules.isEmpty
+                     ? "Bloqueie todos os sites de conteúdo adulto (lista com ~77 mil) e escolha os que continuam a abrir: sem limite, ou com alguns minutos por dia. O resto da internet não muda."
+                     : "O bloqueio do conteúdo adulto foi desligado e sai 24 horas depois do pedido.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if schedules.isEmpty {
+                    Button { showSetup = true } label: {
+                        Label("Bloquear todo o conteúdo adulto…", systemImage: "eye.slash")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                }
+            } else {
+                Label("Bloqueado sempre, todos os dias", systemImage: "eye.slash")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.red)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Abrem sem limite").font(.subheadline).foregroundStyle(.secondary)
+                    if freeNow.isEmpty {
+                        Text("Nenhum").foregroundStyle(.secondary)
+                    } else {
+                        FlowLayout {
+                            ForEach(freeNow, id: \.self) { s in
+                                Chip(text: s, allowed: true, onRemove: { dropping = s })
+                            }
+                        }
+                    }
+                    if !freeLater.isEmpty {
+                        Text("Passam a abrir 24 horas depois do pedido: " + freeLater.joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Com limite de tempo").font(.subheadline).foregroundStyle(.secondary)
+                    if limited.isEmpty {
+                        Text("Nenhum").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(limited) { t in
+                            Text(t.sites.joined(separator: ", ") + " · "
+                                 + t.periods.map { "\($0.minutes) min" }.joined(separator: " + ") + " por dia")
+                        }
+                        Text("Para usar os minutos, carregue em “Usar” no cartão Temporizador, mais abaixo.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack {
+                    Button { adding = .free } label: { Label("Site sem limite", systemImage: "plus") }
+                    Button { adding = .limited } label: { Label("Site com limite de tempo", systemImage: "timer") }
+                    Spacer()
+                    Button("Desligar…") { turningOff = true }
+                        .buttonStyle(.link)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .sheet(isPresented: $showSetup) {
+            AdultSetupView().environmentObject(model)
+        }
+        .sheet(item: $adding) { mode in
+            AddAdultSiteView(limited: mode == .limited, current: current, taken: freeNow + freeLater + limited.flatMap { $0.sites })
+                .environmentObject(model)
+        }
+        .alert("Tirar \(dropping ?? "") dos sites sem limite?",
+               isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
+               presenting: dropping) { s in
+            Button("Voltar", role: .cancel) {}
+            Button("Tirar", role: .destructive) {
+                Task {
+                    let base = current.last?.allow ?? freeNow
+                    _ = await model.replaceAdultBlock(old: current, allow: base.filter { $0 != s })
+                }
+            }
+        } message: { _ in
+            Text("Passa a ficar bloqueado já. Para voltar a pô-lo sem limite, demora 24 horas.")
+        }
+        .alert("Desligar o bloqueio do conteúdo adulto?", isPresented: $turningOff) {
+            Button("Voltar", role: .cancel) {}
+            Button("Pedir remoção", role: .destructive) {
+                Task {
+                    for s in current { await model.removeSchedule(s.id) }
+                    await model.refresh()
+                }
+            }
+        } message: {
+            Text("Continua tudo bloqueado durante mais 24 horas.")
+        }
+    }
+}
+
+/// Uma linha do assistente: um site que continua a abrir, com ou sem limite.
+struct AdultException: Identifiable {
+    let id = UUID()
+    var site: String
+    var limited: Bool
+    var minutes: Int
+}
+
+struct AdultSetupView: View {
+    @EnvironmentObject var model: Model
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [AdultException] = []
+    @State private var text = ""
+    @State private var invalid: String?
+    @State private var confirming = false
+    @State private var busy = false
+
+    private var summary: String {
+        let free = items.filter { !$0.limited }.map(\.site)
+        let lim = items.filter(\.limited).map { "\($0.site) (\($0.minutes) min/dia)" }
+        var out = "Todos os sites de conteúdo adulto ficam bloqueados, sempre."
+        if !free.isEmpty { out += "\nSem limite: " + free.joined(separator: ", ") }
+        if !lim.isEmpty { out += "\nCom limite: " + lim.joined(separator: ", ") }
+        return out + "\nPara desligar, demora 24 horas."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Bloquear todo o conteúdo adulto").font(.title2.weight(.bold))
+            Text("Ficam bloqueados todos os sites de uma lista com ~77 mil sites de conteúdo adulto, todos os dias, o dia inteiro. O resto da internet funciona normalmente. Adicione os que devem continuar a abrir: sem limite, ou com alguns minutos por dia.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                TextField("Site que continua a abrir — ex.: ivyflash.com", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                Button("Adicionar", action: add)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if let invalid {
+                Text("\"\(invalid)\" não parece um site").font(.caption).foregroundStyle(.red)
+            }
+
+            ForEach($items) { $it in
+                HStack(spacing: 12) {
+                    Text(it.site).fontWeight(.medium).frame(minWidth: 150, alignment: .leading)
+                    Picker("", selection: $it.limited) {
+                        Text("Sem limite").tag(false)
+                        Text("Com limite").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    if it.limited {
+                        Stepper("\(it.minutes) min por dia", value: $it.minutes, in: 1...240, step: 5).fixedSize()
+                    }
+                    Spacer()
+                    Button {
+                        items.removeAll { $0.id == it.id }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Tirar")
+                }
+            }
+
+            Text("Os minutos de um site com limite usam-se de uma vez por dia, no cartão Temporizador. Tirar um site da lista vale logo; acrescentar ou desligar o bloqueio demora 24 horas.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Bloquear") { confirming = true }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(busy)
+            }
+        }
+        .padding(24)
+        .frame(width: 600)
+        .alert("Bloquear todo o conteúdo adulto?", isPresented: $confirming) {
+            Button("Voltar", role: .cancel) {}
+            Button("Bloquear", role: .destructive) { Task { await save() } }
+        } message: {
+            Text(summary)
+        }
+    }
+
+    private func add() {
+        invalid = nil
+        for part in text.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\n" }) {
+            if let h = normalizeSite(String(part)), !isSpecial(h) {
+                if !items.contains(where: { $0.site == h }) {
+                    items.append(AdultException(site: h, limited: false, minutes: 20))
+                }
+            } else {
+                invalid = String(part)
+            }
+        }
+        if invalid == nil { text = "" }
+    }
+
+    private func save() async {
+        busy = true
+        defer { busy = false }
+        let free = items.filter { !$0.limited }.map(\.site)
+        guard await model.addAdultBlock(allow: free) else { return }
+        for it in items where it.limited {
+            _ = await model.addDailyLimit(site: it.site, minutes: it.minutes, adultSite: true)
+        }
+        await model.refresh()
+        dismiss()
+    }
+}
+
+/// Acrescenta um site ao bloqueio do conteúdo adulto já ativo.
+struct AddAdultSiteView: View {
+    @EnvironmentObject var model: Model
+    @Environment(\.dismiss) private var dismiss
+    let limited: Bool
+    let current: [SchedDTO]
+    let taken: [String]
+    @State private var text = ""
+    @State private var minutes = 20
+    @State private var confirming = false
+
+    private var site: String? {
+        guard let h = normalizeSite(text), !isSpecial(h) else { return nil }
+        return h
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(verbatim: limited ? "Site com limite de tempo" : "Site sem limite").font(.title2.weight(.bold))
+            Text(verbatim: limited
+                 ? "O site continua bloqueado, mas pode abri-lo durante alguns minutos por dia (de uma vez), no cartão Temporizador. Começa a valer já."
+                 : "O site passa a abrir sempre, sem limite. Para evitar decisões de impulso, só passa a abrir 24 horas depois.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Site — ex.: ivyflash.com", text: $text)
+                .textFieldStyle(.roundedBorder)
+            if limited {
+                Stepper("\(minutes) min por dia", value: $minutes, in: 1...240, step: 5).fixedSize()
+            }
+            if let s = site, taken.contains(s) {
+                Text("\(s) já está na lista.").font(.caption).foregroundStyle(.orange)
+            }
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Adicionar") { confirming = true }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(site == nil || taken.contains(site ?? ""))
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .alert("Adicionar \(site ?? "")?", isPresented: $confirming) {
+            Button("Voltar", role: .cancel) {}
+            Button("Adicionar") { Task { await save() } }
+        } message: {
+            Text(verbatim: limited
+                 ? "Fica com \(minutes) minutos por dia. Para remover o limite, demora 24 horas."
+                 : "Passa a abrir sem limite daqui a 24 horas.")
+        }
+    }
+
+    private func save() async {
+        guard let s = site else { return }
+        let ok: Bool
+        if limited {
+            ok = await model.addDailyLimit(site: s, minutes: minutes, adultSite: true)
+        } else {
+            ok = await model.replaceAdultBlock(old: current, allow: (current.last?.allow ?? []) + [s])
+        }
+        if ok { dismiss() }
+    }
+}
+
+/// Limite por dia num site qualquer (a versão simples do temporizador).
+struct DailyLimitView: View {
+    @EnvironmentObject var model: Model
+    @Environment(\.dismiss) private var dismiss
+    @State private var sites: [String] = []
+    @State private var text = ""
+    @State private var invalid: String?
+    @State private var minutes = 30
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Limite por dia").font(.title2.weight(.bold))
+            Text("Os sites ficam sempre bloqueados, com alguns minutos por dia para usar de uma vez, no cartão Temporizador. Serve para qualquer site (ex.: youtube.com, instagram.com).")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("Cola aqui o link — ex.: youtube.com", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                Button("Adicionar", action: add)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if let invalid {
+                Text("\"\(invalid)\" não parece um site").font(.caption).foregroundStyle(.red)
+            }
+            if !sites.isEmpty {
+                FlowLayout {
+                    ForEach(sites, id: \.self) { s in
+                        Chip(text: s, onRemove: { sites.removeAll { $0 == s } })
+                    }
+                }
+            }
+            Stepper("\(minutes) min por dia, para cada site", value: $minutes, in: 1...240, step: 5).fixedSize()
+            Text("Cada site fica com o seu próprio limite. Remover um limite demora 24 horas.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Criar limite") { confirming = true }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(sites.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 540)
+        .alert("Limitar \(sites.joined(separator: ", ")) a \(minutes) min por dia?", isPresented: $confirming) {
+            Button("Voltar", role: .cancel) {}
+            Button("Criar limite", role: .destructive) {
+                Task {
+                    var ok = true
+                    for s in sites {
+                        ok = await model.addDailyLimit(site: s, minutes: minutes, adultSite: false) && ok
+                    }
+                    await model.refresh()
+                    if ok { dismiss() }
+                }
+            }
+        } message: {
+            Text("Ficam bloqueados a partir de agora.")
+        }
+    }
+
+    private func add() {
+        invalid = nil
+        for part in text.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\n" }) {
+            if let h = normalizeSite(String(part)), !isSpecial(h) {
+                if !sites.contains(h) { sites.append(h) }
+            } else {
+                invalid = String(part)
+            }
+        }
+        if invalid == nil { text = "" }
     }
 }
