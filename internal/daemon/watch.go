@@ -105,6 +105,12 @@ func (d *Daemon) watchReport(conn net.Conn, req api.Request) *api.Response {
 	isOK := d.watch.ok(now)
 	d.st.WatcherOK = isOK
 	track := len(d.st.Budgets) > 0
+	leave := false
+	for _, b := range d.st.Budgets {
+		if b.Matches(host) && !b.Removed(now) && b.Exhausted(now) {
+			leave = true
+		}
+	}
 	d.mu.Unlock()
 
 	// Guarda logo: reiniciar o serviço não pode devolver tempo gasto.
@@ -117,7 +123,7 @@ func (d *Daemon) watchReport(conn net.Conn, req api.Request) *api.Response {
 		default:
 		}
 	}
-	return &api.Response{OK: true, Now: now, Track: track}
+	return &api.Response{OK: true, Now: now, Track: track, Leave: leave}
 }
 
 // openBudgets conta os limites com saldo (para saber se algum acabou agora).

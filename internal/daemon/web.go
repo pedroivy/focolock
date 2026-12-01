@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -41,6 +42,21 @@ func (d *Daemon) serveWeb() {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
 		_, _ = w.Write(page)
+	})
+	// Página para onde o vigia manda o separador de um site que acabou os
+	// minutos de hoje.
+	mux.HandleFunc("GET /limite", func(w http.ResponseWriter, r *http.Request) {
+		site := r.URL.Query().Get("site")
+		if len(site) > 200 {
+			site = site[:200]
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		_, _ = w.Write([]byte(`<!doctype html><html lang="pt"><meta charset="utf-8"><title>Limite atingido</title>
+<style>body{margin:0;height:100vh;display:grid;place-items:center;background:#1c1c1e;color:#f2f2f7;font:17px -apple-system,system-ui,sans-serif;text-align:center}
+.i{font-size:64px}h1{font-size:28px;margin:12px 0 6px}p{color:#98989d;margin:4px}</style>
+<div><div class="i">⏳</div><h1>Limite atingido</h1><p>Acabou o tempo de hoje em <b>` + html.EscapeString(site) + `</b>.</p><p>Volta a abrir à meia-noite.</p></div></html>`))
 	})
 	mux.HandleFunc("POST /api", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Focolock-Token") != token {

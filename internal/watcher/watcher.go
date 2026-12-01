@@ -7,6 +7,7 @@ package watcher
 import (
 	"log"
 	"net/url"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -77,6 +78,32 @@ type Probe interface {
 	// TabURL: URL do separador ativo; noWindow = browser sem janelas.
 	TabURL(bundle string, k Kind) (u string, noWindow bool, err error)
 	IdleSeconds() int
+	// Leave troca o separador ativo por outro URL.
+	Leave(bundle string, k Kind, to string) error
+}
+
+// LimitURL: página de limite atingido (servida pelo serviço).
+func LimitURL(host string) string {
+	return "http://127.0.0.1:47811/limite?site=" + url.QueryEscape(host)
+}
+
+// AfterReport: se o site à frente acabou os minutos, tira-o do ecrã (a
+// página já aberta continuaria a funcionar até ser recarregada).
+func AfterReport(p Probe, req api.Request, resp *api.Response) {
+	if resp == nil || !resp.Leave || req.Host == "" {
+		return
+	}
+	switch k := Browsers[req.App]; k {
+	case Safari, Chromium:
+		if err := p.Leave(req.App, k, LimitURL(req.Host)); err != nil {
+			log.Printf("vigia: fechar %s: %v", req.Host, err)
+		}
+	case NotBrowser:
+		// App de um site (ex.: ChatGPT): esconde-a.
+		if req.App != "" {
+			_ = exec.Command("/usr/bin/osascript", "-e", `tell application id "`+req.App+`" to hide`).Run()
+		}
+	}
 }
 
 // Observe monta o relatório.
@@ -140,6 +167,7 @@ func Run() error {
 		} else {
 			lastErr = ""
 			track = resp.Track
+			AfterReport(p, req, resp)
 		}
 		if track {
 			time.Sleep(interval)

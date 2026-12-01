@@ -68,6 +68,23 @@ func (macProbe) TabURL(bundle string, k Kind) (string, bool, error) {
 	return out, false, nil
 }
 
+func (macProbe) Leave(bundle string, k Kind, to string) error {
+	var script string
+	switch k {
+	case Safari:
+		script = `tell application id "` + bundle + `" to set URL of front document to "` + to + `"`
+	case Chromium:
+		script = `tell application id "` + bundle + `" to set URL of active tab of front window to "` + to + `"`
+	default:
+		return fmt.Errorf("browser sem suporte")
+	}
+	_, stderr, err := run(3*time.Second, "/usr/bin/osascript", "-e", script)
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr))
+	}
+	return nil
+}
+
 var idleRe = regexp.MustCompile(`"HIDIdleTime" = (\d+)`)
 
 func (macProbe) IdleSeconds() int {
