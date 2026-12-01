@@ -5,13 +5,17 @@ name: App macOS
 on:
   push:
     branches: [claude/affectionate-volta-g0crb5]
+  # Nos PRs só compila e testa (confirma que a app em Swift compila antes do
+  # merge); não publica nada.
+  pull_request:
+    branches: [claude/affectionate-volta-g0crb5]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: app-release
+  group: ${{ github.event_name == 'pull_request' && format('app-pr-{0}', github.ref) || 'app-release' }}
   cancel-in-progress: true
 
 jobs:
@@ -62,6 +66,9 @@ jobs:
           (cd build && ditto -c -k --keepParent Focolock.app Focolock.zip)
 
       - name: Publicar
+        # Só publica a partir do ramo principal (nunca num PR nem numa execução
+        # manual noutro ramo, que servem só para confirmar que compila).
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/claude/affectionate-volta-g0crb5'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -42,8 +42,13 @@ login) pode escapar: nesse caso, junte o domínio à lista.
 Se dois bloqueios de internet estiverem ativos ao
 mesmo tempo, só passa o que os dois permitem.
 
-**Conteúdo adulto, com exceções:** na app escolha "Conteúdo adulto" (no
-Terminal, o site `adulto`) e adicione os sites que devem continuar a abrir.
+**Conteúdo adulto, com exceções:** na app, no cartão **Conteúdo adulto**,
+carregue em "Bloquear todo o conteúdo adulto…" e adicione os sites que devem
+continuar a abrir, cada um **sem limite** ou **com X minutos por dia**. Depois,
+o mesmo cartão mostra as listas e deixa acrescentar ou tirar sites: tirar vale
+já; acrescentar um site sem limite (ou desligar o bloqueio) só vale 24 horas
+depois. No cartão Temporizador, **Limite por dia** põe minutos por dia em
+qualquer site. No Terminal, o site `adulto` com `--exceto`.
 Ficam bloqueados todos os sites de uma lista com ~77 mil domínios de conteúdo
 adulto ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), extensão
 "porn", licença MIT), embutida no programa: funciona sem internet e não há um
