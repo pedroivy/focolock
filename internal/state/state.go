@@ -257,8 +257,11 @@ func (st *State) ActiveSites(now time.Time) []string {
 			set[s] = true
 		}
 	}
-	if st.pausedSites(now)[sites.Internet] {
-		delete(set, sites.Internet)
+	paused := st.pausedSites(now)
+	for _, special := range []string{sites.Internet, sites.Adult} {
+		if paused[special] {
+			delete(set, special)
+		}
 	}
 	return sortedKeys(set)
 }
@@ -268,16 +271,27 @@ func (st *State) ActiveSites(now time.Time) []string {
 // sites de um temporizador em pausa também passam. Um site bloqueado
 // explicitamente por outra regra nunca é exceção.
 func (st *State) ActiveAllow(now time.Time) []string {
+	return st.allowFor(sites.Internet, now)
+}
+
+// ActiveAdultAllow devolve as exceções ao bloqueio do conteúdo adulto, com as
+// mesmas regras de ActiveAllow (só passa o que todos os bloqueios de conteúdo
+// adulto permitem, mais os sites de um temporizador em pausa).
+func (st *State) ActiveAdultAllow(now time.Time) []string {
+	return st.allowFor(sites.Adult, now)
+}
+
+func (st *State) allowFor(special string, now time.Time) []string {
 	lists, allows := st.active(now)
 	var allow map[string]bool
 	blocked := map[string]bool{}
 	for i, l := range lists {
 		for _, s := range l {
-			if s != sites.Internet {
+			if s != sites.Internet && s != sites.Adult {
 				blocked[s] = true
 			}
 		}
-		if !contains(l, sites.Internet) {
+		if !contains(l, special) {
 			continue
 		}
 		cur := map[string]bool{}
@@ -289,18 +303,19 @@ func (st *State) ActiveAllow(now time.Time) []string {
 		allow = cur
 	}
 	if allow == nil {
-		return nil // sem bloqueio da internet não há exceções
+		return nil // sem este bloqueio não há exceções
 	}
 	paused := false
 	for s := range st.pausedSites(now) {
-		if s != sites.Internet {
+		if s != sites.Internet && s != sites.Adult {
 			allow[s] = true
 			paused = true
 		}
 	}
 	// Enviar ficheiros costuma ir para um armazenamento externo (S3, R2…):
 	// durante a pausa, abri-los também, senão o site abre mas o envio falha.
-	if paused {
+	// (Só faz falta com a internet bloqueada.)
+	if paused && special == sites.Internet {
 		for _, h := range sites.UploadHosts {
 			allow[h] = true
 		}

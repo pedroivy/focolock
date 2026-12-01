@@ -93,11 +93,11 @@ func TestEnforcerUsesDiscoveredDomains(t *testing.T) {
 	var fetched []string
 	e := &Enforcer{HostsFile: hosts, ResolverDir: filepath.Join(dir, "resolver"), DNS: &DNSProxy{}, Discover: true,
 		Fetch: fakeFetch(map[string]string{"https://duolingo.com/": duoHTML}, &fetched)}
-	e.Apply([]string{"*"}, []string{"duolingo.com"})
+	e.Apply([]string{"*"}, []string{"duolingo.com"}, nil)
 	deadline := time.Now().Add(2 * time.Second)
 	for !e.DNS.matches("fonts.googleapis.com") && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
-		e.Apply([]string{"*"}, []string{"duolingo.com"})
+		e.Apply([]string{"*"}, []string{"duolingo.com"}, nil)
 	}
 	if !e.DNS.matches("fonts.googleapis.com") || e.DNS.matches("www.youtube.com") || e.DNS.matches("googleapis.com") {
 		t.Fatal("descobertos não foram aplicados como esperado")

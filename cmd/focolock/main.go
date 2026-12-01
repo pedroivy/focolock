@@ -15,6 +15,7 @@ import (
 	"github.com/pedroivy/focolock/internal/daemon"
 	"github.com/pedroivy/focolock/internal/enforce"
 	"github.com/pedroivy/focolock/internal/guard"
+	"github.com/pedroivy/focolock/internal/sites"
 	"github.com/pedroivy/focolock/internal/state"
 )
 
@@ -25,6 +26,8 @@ Uso:
   focolock bloquear --ate 18:00 instagram.com       bloqueia agora, até um horário
   focolock bloquear --por 2h --exceto wikipedia.org,github.com internet
                                                     toda a internet, menos alguns sites
+  focolock agendar --dias todos --das 00:00 --ate 00:00 --exceto ivyflash.com adulto
+                                                    todos os sites de conteúdo adulto, menos alguns
   focolock agendar --dias seg-sex --das 09:00 --ate 18:00 [--nome trabalho] youtube.com
   focolock temporizador --periodos 06:00-12:00=10,18:00-23:59=10 [--nome redes] x.com
                                                     sempre bloqueado, com N minutos livres por período
@@ -38,8 +41,10 @@ Uso:
   sudo focolock instalar                            instala/atualiza o serviço
   sudo focolock desinstalar                         só funciona sem bloqueios ativos
 
-Sites: "internet" bloqueia toda a internet; --exceto lista os sites que continuam
-a funcionar (vale em bloquear, agendar e temporizador).
+Sites: "internet" bloqueia toda a internet e "adulto" todos os sites de conteúdo
+adulto (lista embutida, ~77 mil); --exceto lista os sites que continuam a
+funcionar (vale em bloquear, agendar e temporizador). Para ter só uns minutos
+por dia num site permitido, junte um temporizador para esse site.
 Dias: dom seg ter qua qui sex sab, intervalos (seg-sex), listas (sab,dom) ou "todos".
 Bloqueios não podem ser cancelados nem encurtados. Pense antes de confirmar.
 `
@@ -139,7 +144,7 @@ func cmdLock(args []string) error {
 	fs := flag.NewFlagSet("bloquear", flag.ExitOnError)
 	por := fs.String("por", "", "duração (ex.: 45m, 2h, 1d)")
 	ate := fs.String("ate", "", "horário de término HH:MM")
-	exceto := fs.String("exceto", "", "com \"internet\": sites que continuam acessíveis, separados por vírgula")
+	exceto := fs.String("exceto", "", "com \"internet\" ou \"adulto\": sites que continuam acessíveis, separados por vírgula")
 	yes := fs.Bool("s", false, "não pedir confirmação")
 	_ = fs.Parse(args)
 	req := api.Request{Cmd: api.CmdLock, Sites: fs.Args(), Allow: splitList(*exceto), Until: *ate, TZ: localTZ()}
@@ -170,7 +175,7 @@ func cmdSchedule(args []string) error {
 	das := fs.String("das", "", "início HH:MM")
 	ate := fs.String("ate", "", "fim HH:MM (pode ser menor que o início: atravessa a meia-noite)")
 	nome := fs.String("nome", "", "nome do agendamento")
-	exceto := fs.String("exceto", "", "com \"internet\": sites que continuam acessíveis, separados por vírgula")
+	exceto := fs.String("exceto", "", "com \"internet\" ou \"adulto\": sites que continuam acessíveis, separados por vírgula")
 	yes := fs.Bool("s", false, "não pedir confirmação")
 	_ = fs.Parse(args)
 	if *das == "" || *ate == "" {
@@ -203,15 +208,22 @@ func splitList(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
-// describe mostra os sites como na app: "*" é "toda a internet".
+// describe mostra os sites como na app: "*" é "toda a internet" e
+// "+adulto" é "conteúdo adulto".
 func describe(list, allow []string) string {
 	out := make([]string, len(list))
 	for i, s := range list {
-		if s == "*" || s == "internet" {
+		special := true
+		switch s {
+		case sites.Internet, "internet":
 			s = "toda a internet"
-			if len(allow) > 0 {
-				s += " (exceto " + strings.Join(allow, ", ") + ")"
-			}
+		case sites.Adult:
+			s = "conteúdo adulto"
+		default:
+			special = false
+		}
+		if special && len(allow) > 0 {
+			s += " (exceto " + strings.Join(allow, ", ") + ")"
 		}
 		out[i] = s
 	}
@@ -237,7 +249,7 @@ func cmdTimer(args []string) error {
 	fs := flag.NewFlagSet("temporizador", flag.ExitOnError)
 	periodos := fs.String("periodos", "", "períodos, ex.: 06:00-12:00=10,18:00-23:59=10")
 	nome := fs.String("nome", "", "nome do temporizador")
-	exceto := fs.String("exceto", "", "com \"internet\": sites que continuam acessíveis, separados por vírgula")
+	exceto := fs.String("exceto", "", "com \"internet\" ou \"adulto\": sites que continuam acessíveis, separados por vírgula")
 	yes := fs.Bool("s", false, "não pedir confirmação")
 	_ = fs.Parse(args)
 	if *periodos == "" {
@@ -413,7 +425,7 @@ func cmdUninstall() error {
 		return err
 	}
 	// Remove a seção do /etc/hosts e esvazia o anchor do firewall.
-	(&enforce.Enforcer{ResolverDir: enforce.DefaultResolverDir}).Apply(nil, nil)
+	(&enforce.Enforcer{ResolverDir: enforce.DefaultResolverDir}).Apply(nil, nil, nil)
 	fmt.Println("Desinstalado.")
 	return nil
 }

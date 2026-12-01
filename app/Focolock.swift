@@ -286,7 +286,7 @@ final class Model: ObservableObject {
     }
 
     private func remember(_ sites: [String]) {
-        let sites = sites.filter { $0 != internet }
+        let sites = sites.filter { !isSpecial($0) }
         recent = Array((sites + recent.filter { !sites.contains($0) }).prefix(12))
         UserDefaults.standard.set(recent, forKey: "recentSites")
     }
@@ -319,11 +319,22 @@ let dayNames = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
 
 /// O "site" especial que bloqueia toda a internet.
 let internet = "*"
+/// O "site" especial que bloqueia todos os sites de conteúdo adulto.
+let adult = "+adulto"
 
-func siteLabel(_ s: String) -> String { s == internet ? "Toda a internet" : s }
+/// Internet e conteúdo adulto são categorias: aceitam exceções.
+func isSpecial(_ s: String) -> Bool { s == internet || s == adult }
+
+func siteLabel(_ s: String) -> String {
+    switch s {
+    case internet: return "Toda a internet"
+    case adult: return "Conteúdo adulto"
+    default: return s
+    }
+}
 func sitesLabel(_ list: [String], allow: [String]? = nil) -> String {
     var label = list.map(siteLabel).joined(separator: ", ")
-    if list.contains(internet), let allow, !allow.isEmpty {
+    if list.contains(where: isSpecial), let allow, !allow.isEmpty {
         label += " (exceto " + allow.joined(separator: ", ") + ")"
     }
     return label
@@ -334,6 +345,7 @@ func normalizeSite(_ raw: String) -> String? {
     var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if s.isEmpty { return nil }
     if s == internet || s == "internet" { return internet }
+    if ["adulto", "adult", "conteúdo adulto", "conteudo adulto", adult].contains(s) { return adult }
     if s.hasPrefix("*.") { s.removeFirst(2) }
     if !s.contains("://") { s = "http://" + s }
     guard var h = URL(string: s)?.host else { return nil }
@@ -524,6 +536,7 @@ struct Chip: View {
         HStack(spacing: 5) {
             if onAdd != nil { Image(systemName: "plus").font(.caption2.weight(.bold)) }
             if text == internet { Image(systemName: "globe").font(.caption.weight(.bold)) }
+            if text == adult { Image(systemName: "eye.slash").font(.caption.weight(.bold)) }
             Text(siteLabel(text)).font(.callout.weight(.medium))
             if let onRemove {
                 Button(action: onRemove) { Image(systemName: "xmark").font(.caption2.weight(.bold)) }
@@ -551,40 +564,55 @@ struct Row<Content: View>: View {
 }
 
 /// Campo para colar links. Aceita vários de uma vez (separados por espaço, vírgula ou linha).
-/// Tem dois modos: bloquear sites específicos, ou toda a internet com exceções.
+/// Tem três modos: bloquear sites específicos, todo o conteúdo adulto com
+/// exceções, ou toda a internet com exceções.
 struct SiteInput: View {
     @Binding var sites: [String]
     @Binding var allow: [String]
     @State private var text = ""
     @State private var invalid: String?
 
-    private var internetMode: Binding<Bool> {
-        Binding(get: { sites.contains(internet) },
-                set: { on in
-                    sites = on ? [internet] : []
+    /// "" = sites específicos; internet ou adult = categoria com exceções.
+    private var mode: Binding<String> {
+        Binding(get: { sites.first(where: isSpecial) ?? "" },
+                set: { m in
+                    sites = m.isEmpty ? [] : [m]
                     allow = []
                     invalid = nil
                 })
     }
+    private var exceptionMode: Bool { !mode.wrappedValue.isEmpty }
+    private var placeholder: String {
+        switch mode.wrappedValue {
+        case internet: return "Site que continua a funcionar — ex.: wikipedia.org"
+        case adult: return "Site que continua a funcionar — ex.: ivyflash.com"
+        default: return "Cola aqui o link — ex.: youtube.com"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("O que bloquear", selection: internetMode) {
-                Text("Sites").tag(false)
-                Label("Toda a internet", systemImage: "globe").tag(true)
+            Picker("O que bloquear", selection: mode) {
+                Text("Sites").tag("")
+                Label("Conteúdo adulto", systemImage: "eye.slash").tag(adult)
+                Label("Toda a internet", systemImage: "globe").tag(internet)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
 
-            if internetMode.wrappedValue {
+            if mode.wrappedValue == internet {
                 Text("Tudo fica bloqueado, exceto os sites que adicionar aqui.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            } else if mode.wrappedValue == adult {
+                Text("Todos os sites de conteúdo adulto ficam bloqueados (lista com ~77 mil), exceto os que adicionar aqui. O resto da internet funciona normalmente. Para ter só uns minutos por dia num destes sites, crie também um temporizador para ele.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                TextField(internetMode.wrappedValue ? "Site que continua a funcionar — ex.: wikipedia.org"
-                                                    : "Cola aqui o link — ex.: youtube.com", text: $text)
+                TextField(placeholder, text: $text)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
                     .onSubmit(add)
@@ -595,7 +623,7 @@ struct SiteInput: View {
             if let invalid {
                 Text("\"\(invalid)\" não parece um site").font(.caption).foregroundStyle(.red)
             }
-            if internetMode.wrappedValue {
+            if exceptionMode {
                 if !allow.isEmpty {
                     FlowLayout {
                         ForEach(allow, id: \.self) { s in
@@ -616,8 +644,8 @@ struct SiteInput: View {
     private func add() {
         invalid = nil
         for part in text.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\n" }) {
-            if let h = normalizeSite(String(part)), h != internet {
-                if internetMode.wrappedValue {
+            if let h = normalizeSite(String(part)), !isSpecial(h) {
+                if exceptionMode {
                     if !allow.contains(h) { allow.append(h) }
                 } else if !sites.contains(h) {
                     sites.append(h)
@@ -716,6 +744,10 @@ struct Header: View {
             if e == 0 { return "Internet bloqueada" }
             return "Internet bloqueada · " + (e == 1 ? "1 exceção" : "\(e) exceções")
         }
+        if active.contains(adult) {
+            let others = active.count - 1
+            return "Conteúdo adulto bloqueado" + (others > 0 ? " · +\(others) " + (others == 1 ? "site" : "sites") : "")
+        }
         switch active.count {
         case 0: return "Nada bloqueado"
         case 1: return "1 site bloqueado"
@@ -789,6 +821,9 @@ struct LockCard: View {
         case 1 where sites[0] == internet:
             if allow.isEmpty { return "Bloquear toda a internet" }
             return "Bloquear a internet (" + (allow.count == 1 ? "1 exceção" : "\(allow.count) exceções") + ")"
+        case 1 where sites[0] == adult:
+            if allow.isEmpty { return "Bloquear conteúdo adulto" }
+            return "Bloquear conteúdo adulto (" + (allow.count == 1 ? "1 exceção" : "\(allow.count) exceções") + ")"
         case 1: return "Bloquear \(sites[0])"
         default: return "Bloquear \(sites.count) sites"
         }
@@ -798,7 +833,7 @@ struct LockCard: View {
         Card(title: "Bloquear agora") {
             SiteInput(sites: $sites, allow: $allow)
 
-            let isInternet = sites.contains(internet)
+            let isInternet = sites.contains(where: isSpecial)
             let rec = model.recent.filter { !sites.contains($0) && !allow.contains($0) }
             if !rec.isEmpty {
                 HStack(alignment: .firstTextBaseline) {

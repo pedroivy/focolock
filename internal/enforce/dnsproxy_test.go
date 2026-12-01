@@ -111,7 +111,7 @@ func TestEnforcerAllowsDynamicIPs(t *testing.T) {
 	hosts := filepath.Join(dir, "hosts")
 	_ = os.WriteFile(hosts, nil, 0o644)
 	e := &Enforcer{HostsFile: hosts, ResolverDir: filepath.Join(dir, "resolver"), DNS: &DNSProxy{}}
-	e.Apply([]string{"*"}, []string{"app.ivyflash.com", "chatgpt.com"})
+	e.Apply([]string{"*"}, []string{"app.ivyflash.com", "chatgpt.com"}, nil)
 	for _, d := range []string{"app.ivyflash.com", "ivyflash.com", "chatgpt.com", "oaistatic.com"} {
 		if _, err := os.Stat(filepath.Join(dir, "resolver", d)); err != nil {
 			t.Errorf("faltou o resolver de %s", d)
@@ -130,7 +130,7 @@ func TestEnforcerAllowsDynamicIPs(t *testing.T) {
 		t.Fatalf("allowSet = %v", got)
 	}
 	// Fim do bloqueio: tudo limpo.
-	e.Apply(nil, nil)
+	e.Apply(nil, nil, nil)
 	if entries, _ := os.ReadDir(filepath.Join(dir, "resolver")); len(entries) != 0 {
 		t.Fatalf("resolvers ficaram: %v", entries)
 	}

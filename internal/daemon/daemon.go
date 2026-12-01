@@ -128,11 +128,12 @@ func (d *Daemon) tick() {
 	pruned := d.st.Prune(now)
 	active := d.st.ActiveSites(now)
 	allow := d.st.ActiveAllow(now)
+	adultAllow := d.st.ActiveAdultAllow(now)
 	d.mu.Unlock()
 	if pruned {
 		d.save()
 	}
-	d.enf.Apply(active, allow)
+	d.enf.Apply(active, allow, adultAllow)
 }
 
 func (d *Daemon) syncNTP() {
@@ -197,13 +198,14 @@ func (d *Daemon) Handle(req api.Request) *api.Response {
 	defer d.mu.Unlock()
 	snapshot := d.st.Clone()
 	return &api.Response{
-		OK:      true,
-		Message: msg,
-		Now:     now,
-		Active:  d.st.ActiveSites(now),
-		Allow:   d.st.ActiveAllow(now),
-		Guarded: d.st.Guarded(now),
-		State:   snapshot,
+		OK:         true,
+		Message:    msg,
+		Now:        now,
+		Active:     d.st.ActiveSites(now),
+		Allow:      d.st.ActiveAllow(now),
+		AdultAllow: d.st.ActiveAdultAllow(now),
+		Guarded:    d.st.Guarded(now),
+		State:      snapshot,
 	}
 }
 
