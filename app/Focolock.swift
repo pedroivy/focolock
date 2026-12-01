@@ -678,6 +678,7 @@ struct ContentView: View {
                         LockCard()
                         ActiveCard()
                         AdultCard()
+                        DailyLimitsCard()
                         SchedulesCard()
                         TimersCard()
                     }
@@ -1094,16 +1095,16 @@ struct NewScheduleView: View {
 struct TimersCard: View {
     @EnvironmentObject var model: Model
     @State private var showNew = false
-    @State private var showDaily = false
     @State private var removing: TimerDTO?
     @State private var using: (TimerDTO, Int)?
     @State private var emergency: TimerDTO?
 
     var body: some View {
         Card(title: "Temporizador") {
-            let timers = model.resp?.state?.timers ?? []
+            // Os limites por dia têm o seu cartão (e os de conteúdo adulto, o deles).
+            let timers = (model.resp?.state?.timers ?? []).filter { !isDailyLimit($0) }
             if timers.isEmpty {
-                Text("Sem temporizadores. Os sites ficam sempre bloqueados, com alguns minutos livres em cada período do dia.")
+                Text("Sem temporizadores. Os sites ficam sempre bloqueados, com alguns minutos livres em cada período do dia (ex.: 10 min de manhã e 10 min à noite).")
                     .foregroundStyle(.secondary)
             }
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -1148,26 +1149,17 @@ struct TimersCard: View {
                     }
                 }
             }
-            HStack(spacing: 16) {
-                Button {
-                    showDaily = true
-                } label: {
-                    Label("Limite por dia", systemImage: "timer")
-                }
-                Button {
-                    showNew = true
-                } label: {
-                    Label("Temporizador com períodos", systemImage: "plus")
-                }
+            Button {
+                showNew = true
+            } label: {
+                Label("Novo temporizador com períodos", systemImage: "plus")
             }
             .buttonStyle(.link)
         }
         .sheet(isPresented: $showNew) {
             NewTimerView().environmentObject(model)
         }
-        .sheet(isPresented: $showDaily) {
-            DailyLimitView().environmentObject(model)
-        }
+
         .alert("Usar a pausa de emergência?",
                isPresented: Binding(get: { emergency != nil }, set: { if !$0 { emergency = nil } }),
                presenting: emergency) { t in
@@ -1344,7 +1336,7 @@ extension Model {
     }
 
     /// Limite por dia: o site fica sempre bloqueado, com N minutos por dia
-    /// (usados de uma vez, no cartão Temporizador).
+    /// (usados de uma vez, com o botão "Usar").
     func addDailyLimit(site: String, minutes: Int, adultSite: Bool) async -> Bool {
         await addTimer(sites: [site], allow: [],
                        periods: [["from": "00:00", "to": "23:59", "minutes": minutes]],
@@ -1358,6 +1350,8 @@ struct AdultCard: View {
     @State private var adding: AddMode?
     @State private var dropping: String?
     @State private var turningOff = false
+    @State private var using: TimerDTO?
+    @State private var removing: TimerDTO?
 
     enum AddMode: String, Identifiable {
         case free, limited
@@ -1421,13 +1415,14 @@ struct AdultCard: View {
                     if limited.isEmpty {
                         Text("Nenhum").foregroundStyle(.secondary)
                     } else {
-                        ForEach(limited) { t in
-                            Text(t.sites.joined(separator: ", ") + " · "
-                                 + t.periods.map { "\($0.minutes) min" }.joined(separator: " + ") + " por dia")
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let now = model.now
+                            VStack(spacing: 8) {
+                                ForEach(limited) { t in
+                                    DailyLimitRow(timer: t, now: now, onUse: { using = t }, onRemove: { removing = t })
+                                }
+                            }
                         }
-                        Text("Para usar os minutos, carregue em “Usar” no cartão Temporizador, mais abaixo.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -1461,6 +1456,7 @@ struct AdultCard: View {
         } message: { _ in
             Text("Passa a ficar bloqueado já. Para voltar a pô-lo sem limite, demora 24 horas.")
         }
+        .modifier(DailyLimitAlerts(using: $using, removing: $removing))
         .alert("Desligar o bloqueio do conteúdo adulto?", isPresented: $turningOff) {
             Button("Voltar", role: .cancel) {}
             Button("Pedir remoção", role: .destructive) {
@@ -1544,7 +1540,7 @@ struct AdultSetupView: View {
                 }
             }
 
-            Text("Os minutos de um site com limite usam-se de uma vez por dia, no cartão Temporizador. Tirar um site da lista vale logo; acrescentar ou desligar o bloqueio demora 24 horas.")
+            Text("Os minutos de um site com limite usam-se de uma vez por dia, com o botão “Usar” neste cartão. Tirar um site da lista vale logo; acrescentar ou desligar o bloqueio demora 24 horas.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1615,7 +1611,7 @@ struct AddAdultSiteView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: limited ? "Site com limite de tempo" : "Site sem limite").font(.title2.weight(.bold))
             Text(verbatim: limited
-                 ? "O site continua bloqueado, mas pode abri-lo durante alguns minutos por dia (de uma vez), no cartão Temporizador. Começa a valer já."
+                 ? "O site continua bloqueado, mas pode abri-lo durante alguns minutos por dia (de uma vez), com o botão “Usar”. Começa a valer já."
                  : "O site passa a abrir sempre, sem limite. Para evitar decisões de impulso, só passa a abrir 24 horas depois.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -1673,7 +1669,7 @@ struct DailyLimitView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Limite por dia").font(.title2.weight(.bold))
-            Text("Os sites ficam sempre bloqueados, com alguns minutos por dia para usar de uma vez, no cartão Temporizador. Serve para qualquer site (ex.: youtube.com, instagram.com).")
+            Text("Os sites ficam sempre bloqueados, com alguns minutos por dia para usar de uma vez, com o botão “Usar”. Serve para qualquer site (ex.: chatgpt.com, youtube.com, instagram.com).")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1736,5 +1732,134 @@ struct DailyLimitView: View {
             }
         }
         if invalid == nil { text = "" }
+    }
+}
+
+/// Temporizador de "limite por dia": um só período, o dia inteiro.
+func isDailyLimit(_ t: TimerDTO) -> Bool {
+    t.periods.count == 1 && t.periods[0].from == 0 && t.periods[0].to >= 23 * 60 + 59
+}
+
+/// Uma linha de um site com limite por dia: minutos, estado e botão "Usar".
+struct DailyLimitRow: View {
+    let timer: TimerDTO
+    let now: Date
+    var onUse: () -> Void
+    var onRemove: (() -> Void)? = nil
+
+    var body: some View {
+        let minutes = timer.periods.first?.minutes ?? 0
+        let status = periodStatus(timer, 0, at: now)
+        HStack(spacing: 10) {
+            Circle().fill(dot(status)).frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(timer.sites.map(siteLabel).joined(separator: ", ")).fontWeight(.semibold)
+                if let r = parseDate(timer.removeAfter) {
+                    Text("\(minutes) min por dia · sai \(formatEnd(r))").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("\(minutes) min por dia").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            switch status {
+            case .available:
+                Button("Usar \(minutes) min", action: onUse)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+            case .inUse(let until):
+                Text("Livre · " + formatLeft(until.timeIntervalSince(now)))
+                    .font(.body.monospacedDigit().weight(.bold))
+                    .foregroundStyle(.green)
+            case .used:
+                Text("Já usado hoje").foregroundStyle(.secondary)
+            case .outside:
+                Text("Volta às 00:00").foregroundStyle(.secondary)
+            }
+            if let onRemove, timer.removeAfter == nil {
+                Button(action: onRemove) { Image(systemName: "trash") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Remover o limite (demora 24 horas)")
+            }
+        }
+        .font(.callout)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+    }
+
+    private func dot(_ s: PeriodStatus) -> Color {
+        switch s {
+        case .available, .inUse: return .green
+        case .used: return .red
+        case .outside: return Color.secondary.opacity(0.3)
+        }
+    }
+}
+
+/// Confirmações partilhadas: usar os minutos de hoje e remover um limite.
+struct DailyLimitAlerts: ViewModifier {
+    @EnvironmentObject var model: Model
+    @Binding var using: TimerDTO?
+    @Binding var removing: TimerDTO?
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Usar \(using?.periods.first?.minutes ?? 0) min agora?",
+                   isPresented: Binding(get: { using != nil }, set: { if !$0 { using = nil } }),
+                   presenting: using) { t in
+                Button("Voltar", role: .cancel) {}
+                Button("Usar agora") { Task { await model.useTimer(t.id, period: 0) } }
+            } message: { t in
+                Text("\(sitesLabel(t.sites)) fica desbloqueado durante \(t.periods.first?.minutes ?? 0) minutos seguidos e depois volta a bloquear sozinho.\nNão dá para pausar nem repetir hoje.")
+            }
+            .alert("Remover este limite?",
+                   isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                   presenting: removing) { t in
+                Button("Voltar", role: .cancel) {}
+                Button("Pedir remoção", role: .destructive) { Task { await model.removeTimer(t.id) } }
+            } message: { _ in
+                Text("O limite continua durante mais 24 horas.")
+            }
+    }
+}
+
+/// Limite de tempo por dia em sites normais (ex.: chatgpt.com, youtube.com).
+struct DailyLimitsCard: View {
+    @EnvironmentObject var model: Model
+    @State private var showNew = false
+    @State private var using: TimerDTO?
+    @State private var removing: TimerDTO?
+
+    private var limits: [TimerDTO] {
+        (model.resp?.state?.timers ?? []).filter { isDailyLimit($0) && !$0.name.hasPrefix(adultTimerPrefix) }
+    }
+
+    var body: some View {
+        Card(title: "Limite de tempo por dia") {
+            if limits.isEmpty {
+                Text("Ponha um limite em qualquer site (ex.: chatgpt.com, youtube.com, instagram.com): fica bloqueado e tem alguns minutos por dia, para usar de uma vez.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let now = model.now
+                VStack(spacing: 8) {
+                    ForEach(limits) { t in
+                        DailyLimitRow(timer: t, now: now, onUse: { using = t }, onRemove: { removing = t })
+                    }
+                }
+            }
+            Button {
+                showNew = true
+            } label: {
+                Label("Adicionar site com limite", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .sheet(isPresented: $showNew) {
+            DailyLimitView().environmentObject(model)
+        }
+        .modifier(DailyLimitAlerts(using: $using, removing: $removing))
     }
 }
