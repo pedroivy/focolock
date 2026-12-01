@@ -739,8 +739,8 @@ struct ContentView: View {
                         }
                         LockCard()
                         ActiveCard()
-                        AdultCard()
                         DailyLimitsCard()
+                        AdultCard()
                         SchedulesCard()
                         TimersCard()
                     }
@@ -1475,29 +1475,14 @@ struct AdultCard: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Com limite de tempo").font(.subheadline).foregroundStyle(.secondary)
-                    if limited.isEmpty && budgets.isEmpty {
-                        Text("Nenhum").foregroundStyle(.secondary)
-                    } else {
-                        if !budgets.isEmpty { WatcherBanner() }
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            let now = model.now
-                            VStack(spacing: 8) {
-                                ForEach(budgets) { b in
-                                    BudgetRow(budget: b, now: now, onRemove: { removingBudget = b })
-                                }
-                                ForEach(limited) { t in
-                                    DailyLimitRow(timer: t, now: now, onUse: { using = t }, onRemove: { removing = t })
-                                }
-                            }
-                        }
-                    }
+                if !limited.isEmpty || !budgets.isEmpty {
+                    Text("Os sites com limite de tempo estão no cartão “Limite de tempo por dia”.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 HStack {
                     Button { adding = .free } label: { Label("Site sem limite", systemImage: "plus") }
-                    Button { adding = .limited } label: { Label("Site com limite de tempo", systemImage: "timer") }
                     Spacer()
                     Button("Desligar…") { turningOff = true }
                         .buttonStyle(.link)
@@ -1610,7 +1595,7 @@ struct AdultSetupView: View {
                 }
             }
 
-            Text("Os minutos de um site com limite gastam-se aos bocados, como no iPhone: só contam enquanto o site está à frente no ecrã (pode usar 1 min agora e 3 mais logo). Acabados, fica bloqueado até à meia-noite. Tirar um site da lista vale logo; acrescentar ou desligar o bloqueio demora 24 horas.")
+            Text("Os sites com limite ficam no cartão “Limite de tempo por dia”. Os minutos gastam-se aos bocados, como no iPhone: só contam enquanto o site está à frente no ecrã (pode usar 1 min agora e 3 mais logo). Acabados, fica bloqueado até à meia-noite. Tirar um site da lista vale logo; acrescentar ou desligar o bloqueio demora 24 horas.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1904,16 +1889,15 @@ struct DailyLimitsCard: View {
 
     /// Limites antigos (temporizador com botão "Usar"), de versões anteriores.
     private var limits: [TimerDTO] {
-        (model.resp?.state?.timers ?? []).filter { isDailyLimit($0) && !$0.name.hasPrefix(adultTimerPrefix) }
+        (model.resp?.state?.timers ?? []).filter { isDailyLimit($0) }
     }
-    private var budgets: [BudgetDTO] {
-        (model.resp?.state?.budgets ?? []).filter { !$0.name.hasPrefix(adultTimerPrefix) }
-    }
+    /// Todos os limites, de sites normais e de conteúdo adulto.
+    private var budgets: [BudgetDTO] { model.resp?.state?.budgets ?? [] }
 
     var body: some View {
         Card(title: "Limite de tempo por dia") {
             if limits.isEmpty && budgets.isEmpty {
-                Text("Ponha um limite em qualquer site (ex.: chatgpt.com, youtube.com, instagram.com), como no iPhone: o tempo em que o site está à frente no ecrã desconta dos minutos do dia. Acabados, fica bloqueado até à meia-noite.")
+                Text("Ponha um limite em qualquer site (ex.: chatgpt.com, youtube.com, x.com, e também sites adultos), como no iPhone: o tempo em que o site está à frente no ecrã desconta dos minutos do dia. Acabados, fica bloqueado até à meia-noite.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
