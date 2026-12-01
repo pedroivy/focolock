@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -10,6 +11,8 @@ import (
 )
 
 func TestDailyBudgetWithWatcher(t *testing.T) {
+	verifyPeer = func(net.Conn) error { return nil }
+	t.Cleanup(func() { verifyPeer = verifyWatcher })
 	d, hosts := newTestDaemon(t)
 	resp := d.Handle(api.Request{Cmd: api.CmdBudgetAdd, Sites: []string{"chatgpt.com"}, Minutes: 1, Name: "chatgpt"})
 	if !resp.OK {

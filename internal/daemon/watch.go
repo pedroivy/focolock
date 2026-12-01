@@ -60,11 +60,14 @@ func (w watchState) status(now time.Time, haveBudgets bool) *api.WatcherStatus {
 	return st
 }
 
+// verifyPeer confirma quem envia o relatório (substituível nos testes).
+var verifyPeer = verifyWatcher
+
 // watchReport recebe o relatório do vigia: desconta o tempo do site que
 // estava à frente desde o relatório anterior e atualiza o estado do vigia.
 func (d *Daemon) watchReport(conn net.Conn, req api.Request) *api.Response {
 	now := d.clock.Now()
-	if err := verifyWatcher(conn); err != nil {
+	if err := verifyPeer(conn); err != nil {
 		d.mu.Lock()
 		d.watch.problem = "Relatório recusado: " + err.Error()
 		d.mu.Unlock()
