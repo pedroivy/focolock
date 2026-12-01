@@ -47,12 +47,23 @@ carregue em "Bloquear todo o conteúdo adulto…" e adicione os sites que devem
 continuar a abrir, cada um **sem limite** ou **com X minutos por dia**. Depois,
 o mesmo cartão mostra as listas e deixa acrescentar ou tirar sites: tirar vale
 já; acrescentar um site sem limite (ou desligar o bloqueio) só vale 24 horas
-depois. Os sites com limite têm o botão **Usar** no próprio cartão.
+depois. Os sites com limite usam um limite diário (abaixo).
 
-**Limite de tempo por dia:** no cartão com esse nome, "Adicionar site com
-limite" põe X minutos por dia em qualquer site (ex.: chatgpt.com, youtube.com).
-O site fica bloqueado e o botão **Usar** abre-o durante esses minutos, uma vez
-por dia. No Terminal: `focolock temporizador --periodos 00:00-23:59=30 chatgpt.com`.
+**Limite de tempo por dia (como no iPhone):** no cartão com esse nome,
+"Adicionar site com limite" põe X minutos por dia em qualquer site (ex.:
+chatgpt.com, youtube.com). O site abre normalmente e **só conta o tempo em que
+está à frente no ecrã**: pode usar 1 min agora, 3 mais logo e 1 à noite.
+Acabados os minutos, fica bloqueado até à meia-noite. No Terminal:
+`focolock limite --minutos 10 chatgpt.com`.
+
+Quem mede o tempo é o **vigia** (`focolock vigiar`), instalado como
+LaunchAgent: a cada 3 s vê a app à frente e, nos browsers, o site do
+separador ativo (Safari, Chrome, Brave, Edge, Arc, Opera, Vivaldi). As apps
+do ChatGPT e do Claude contam como chatgpt.com e claude.ai. Na primeira vez o
+macOS pede para deixar o focolock controlar o browser (Automação): aceite. Se
+o vigia não conseguir medir (parado, sem permissão, ou um browser que não dá
+para ler, como o Firefox), os sites com limite ficam bloqueados. Sem mexer no
+rato/teclado há mais de 10 min, o tempo não conta.
 
 No Terminal, o conteúdo adulto é o site `adulto`, com `--exceto`.
 Ficam bloqueados todos os sites de uma lista com ~77 mil domínios de conteúdo
@@ -135,6 +146,8 @@ Para remover: `sudo focolock desinstalar` (recusa enquanto houver bloqueio ou ag
 | Mudar o fuso horário | O fuso fica gravado no agendamento |
 | Reiniciar o Mac | Os daemons sobem no boot; o hosts já está bloqueado antes disso |
 | `sudo focolock desinstalar` | Recusado enquanto houver bloqueio |
+| Fechar o vigia dos limites diários | O launchd reabre-o; até lá os sites com limite ficam bloqueados |
+| Fingir ser o vigia (script a mandar relatórios) | Recusado: o serviço só aceita relatórios do próprio binário instalado |
 
 **Honestidade:** você é administrador da própria máquina. Alguém determinado
 consegue sair (Modo de Recuperação, apagar tudo de uma vez num script como

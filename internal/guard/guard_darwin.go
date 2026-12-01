@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pedroivy/focolock/internal/state"
@@ -83,6 +84,44 @@ func Ensure() {
 			}
 		}
 	}
+	// 3. Vigia dos limites diários.
+	ensureAgent()
+}
+
+// consoleUID: quem tem sessão iniciada no ecrã (0 se ninguém).
+func consoleUID() int {
+	fi, err := os.Stat("/dev/console")
+	if err != nil {
+		return 0
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid)
+	}
+	return 0
+}
+
+// ensureAgent repõe o plist do vigia e arranca-o na sessão de quem está ao
+// ecrã, se não estiver a correr.
+func ensureAgent() {
+	want := []byte(AgentPlistData())
+	if cur, _ := os.ReadFile(AgentPlist); !bytes.Equal(cur, want) {
+		log.Printf("guard: restaurando %s", AgentPlist)
+		if err := state.WriteAtomic(AgentPlist, want, 0o644); err != nil {
+			log.Printf("guard: %v", err)
+		}
+	}
+	uid := consoleUID()
+	if uid == 0 {
+		return
+	}
+	domain := fmt.Sprintf("gui/%d", uid)
+	_, _ = launchctl("enable", domain+"/"+AgentName)
+	if _, err := launchctl("print", domain+"/"+AgentName); err != nil {
+		log.Printf("guard: arrancando o vigia em %s", domain)
+		if _, err := launchctl("bootstrap", domain, AgentPlist); err != nil {
+			log.Printf("guard: %v", err)
+		}
+	}
 }
 
 // Install copia o binário atual para os lugares definitivos e sobe os serviços.
@@ -106,6 +145,9 @@ func Install() error {
 			_, _ = launchctl("bootout", "system/"+label)
 		}
 	}
+	if uid := consoleUID(); uid != 0 {
+		_, _ = launchctl("bootout", fmt.Sprintf("gui/%d/%s", uid, AgentName))
+	}
 	// Backup primeiro: o guard de um serviço antigo ainda vivo usa o backup
 	// como referência e "restauraria" o binário velho.
 	if err := copyFile(self, BackupBin, 0o700); err != nil {
@@ -126,6 +168,9 @@ func Install() error {
 	for label := range Services {
 		_, _ = launchctl("kickstart", "-k", "system/"+label)
 	}
+	if uid := consoleUID(); uid != 0 {
+		_, _ = launchctl("kickstart", "-k", fmt.Sprintf("gui/%d/%s", uid, AgentName))
+	}
 	return nil
 }
 
@@ -138,6 +183,10 @@ func Uninstall() error {
 		_, _ = launchctl("bootout", "system/"+label)
 		_ = os.Remove(PlistPath(label))
 	}
+	if uid := consoleUID(); uid != 0 {
+		_, _ = launchctl("bootout", fmt.Sprintf("gui/%d/%s", uid, AgentName))
+	}
+	_ = os.Remove(AgentPlist)
 	for _, p := range []string{LinkPath, BinPath} {
 		_ = os.Remove(p)
 	}

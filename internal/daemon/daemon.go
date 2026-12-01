@@ -37,6 +37,9 @@ type Daemon struct {
 	store  state.Store
 	enf    *enforce.Enforcer
 	kick   chan struct{} // pede um tick imediato após uma mudança
+
+	// Vigia (limites diários). Protegido por mu.
+	watch watchState
 }
 
 func Run() error {
@@ -125,6 +128,7 @@ func (d *Daemon) tick() {
 	}
 	now := d.clock.Now()
 	d.mu.Lock()
+	d.st.WatcherOK = d.watch.ok(now)
 	pruned := d.st.Prune(now)
 	active := d.st.ActiveSites(now)
 	allow := d.st.ActiveAllow(now)
@@ -172,6 +176,8 @@ func (d *Daemon) serve(ln net.Listener) {
 			var resp *api.Response
 			if err := json.NewDecoder(conn).Decode(&req); err != nil {
 				resp = &api.Response{Error: "requisição inválida"}
+			} else if req.Cmd == api.CmdWatchReport {
+				resp = d.watchReport(conn, req)
 			} else {
 				resp = d.Handle(req)
 			}
@@ -183,6 +189,9 @@ func (d *Daemon) serve(ln net.Listener) {
 // Handle processa uma requisição. Exportado para testes.
 func (d *Daemon) Handle(req api.Request) *api.Response {
 	now := d.clock.Now()
+	if req.Cmd == api.CmdWatchReport {
+		return &api.Response{Error: "o relatório do vigia só é aceite pelo socket", Now: now}
+	}
 	msg, err := d.apply(req, now)
 	if err != nil {
 		return &api.Response{Error: err.Error(), Now: now}
@@ -196,8 +205,10 @@ func (d *Daemon) Handle(req api.Request) *api.Response {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.st.WatcherOK = d.watch.ok(now)
 	snapshot := d.st.Clone()
 	return &api.Response{
+		Watcher:    d.watch.status(now, len(d.st.Budgets) > 0),
 		OK:         true,
 		Message:    msg,
 		Now:        now,
@@ -308,7 +319,25 @@ func (d *Daemon) apply(req api.Request, now time.Time) (string, error) {
 		log.Printf("temporizador %s: pausa do período %d até %s", req.ID, req.Period, u.End.Format(time.RFC3339))
 		return fmt.Sprintf("Desbloqueado até %s.", u.End.In(loc(req.TZ)).Format("15:04")), nil
 
-	case api.CmdScheduleRemove, api.CmdTimerRemove:
+	case api.CmdBudgetAdd:
+		list, err := sites.NormalizeAll(req.Sites)
+		if err != nil {
+			return "", err
+		}
+		for _, s := range list {
+			if s == sites.Internet || s == sites.Adult {
+				return "", fmt.Errorf("o limite diário é para sites, não para %q", s)
+			}
+		}
+		if req.Minutes < 1 || req.Minutes > state.MaxBudgetMinutes {
+			return "", fmt.Errorf("os minutos por dia têm de estar entre 1 e %d", state.MaxBudgetMinutes)
+		}
+		b := state.Budget{ID: state.NewID(), Name: req.Name, Sites: list, Minutes: req.Minutes, TZ: loc(req.TZ).String(), Created: now}
+		d.st.Budgets = append(d.st.Budgets, b)
+		log.Printf("novo limite diário %s: %v, %d min", b.ID, list, b.Minutes)
+		return fmt.Sprintf("Limite criado: %d min por dia.", b.Minutes), nil
+
+	case api.CmdScheduleRemove, api.CmdTimerRemove, api.CmdBudgetRemove:
 		at, err := d.st.RequestRemoval(req.ID, now)
 		if err != nil {
 			return "", err

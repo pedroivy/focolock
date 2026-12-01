@@ -47,6 +47,10 @@ type State struct {
 	Locks     []Lock     `json:"locks"`
 	Schedules []Schedule `json:"schedules"`
 	Timers    []Timer    `json:"timers,omitempty"`
+	Budgets   []Budget   `json:"budgets,omitempty"`
+	// WatcherOK: o vigia (que mede o tempo à frente no ecrã) está a reportar.
+	// Não é guardado: o daemon atualiza-o a cada ciclo.
+	WatcherOK bool `json:"-"`
 	// Relógio confiável (ver pacote clock).
 	// EmergencyUsed: quando foi gasta a pausa de emergência (só há uma, para
 	// sempre; ver UseEmergency).
@@ -68,6 +72,11 @@ func (st *State) Clone() *State {
 	for i, t := range st.Timers {
 		t.Uses = append([]TimerUse(nil), t.Uses...)
 		out.Timers[i] = t
+	}
+	out.Budgets = make([]Budget, len(st.Budgets))
+	for i, b := range st.Budgets {
+		b.Used = copyUsed(b.Used)
+		out.Budgets[i] = b
 	}
 	return &out
 }
@@ -247,6 +256,11 @@ func (st *State) active(now time.Time) (lists, allows [][]string) {
 			lists, allows = append(lists, t.Sites), append(allows, t.Allow)
 		}
 	}
+	for _, b := range st.Budgets {
+		if b.Blocking(now, st.WatcherOK) {
+			lists, allows = append(lists, b.Sites), append(allows, nil)
+		}
+	}
 	return lists, allows
 }
 
@@ -333,12 +347,21 @@ func (st *State) allowFor(special string, now time.Time) []string {
 	return sortedKeys(allow)
 }
 
-// pausedSites: sites dos temporizadores com uma pausa a decorrer agora.
+// pausedSites: sites dos temporizadores com uma pausa a decorrer agora e dos
+// limites diários com saldo (abertos por cima dos bloqueios da internet e do
+// conteúdo adulto, como uma pausa).
 func (st *State) pausedSites(now time.Time) map[string]bool {
 	out := map[string]bool{}
 	for _, t := range st.Timers {
 		if !t.Removed(now) && t.Unlocked(now) {
 			for _, s := range t.Sites {
+				out[s] = true
+			}
+		}
+	}
+	for _, b := range st.Budgets {
+		if b.Open(now, st.WatcherOK) {
+			for _, s := range b.Sites {
 				out[s] = true
 			}
 		}
@@ -394,6 +417,11 @@ func (st *State) Guarded(now time.Time) bool {
 			return true
 		}
 	}
+	for _, b := range st.Budgets {
+		if !b.Removed(now) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -433,6 +461,18 @@ func (st *State) Prune(now time.Time) bool {
 		timers = append(timers, t)
 	}
 	st.Timers = timers
+	budgets := st.Budgets[:0]
+	for _, b := range st.Budgets {
+		if b.Removed(now) {
+			changed = true
+			continue
+		}
+		if b.pruneUsed(now) {
+			changed = true
+		}
+		budgets = append(budgets, b)
+	}
+	st.Budgets = budgets
 	return changed
 }
 
@@ -463,7 +503,19 @@ func (st *State) RequestRemoval(id string, now time.Time) (time.Time, error) {
 		t.RemoveAfter = &at
 		return at, nil
 	}
-	return time.Time{}, fmt.Errorf("agendamento ou temporizador %q não encontrado", id)
+	for i := range st.Budgets {
+		b := &st.Budgets[i]
+		if b.ID != id {
+			continue
+		}
+		if b.RemoveAfter != nil {
+			return *b.RemoveAfter, nil
+		}
+		at := now.Add(RemovalDelay)
+		b.RemoveAfter = &at
+		return at, nil
+	}
+	return time.Time{}, fmt.Errorf("agendamento, temporizador ou limite %q não encontrado", id)
 }
 
 // Merge une dois estados (arquivo principal + backup). Ninguém consegue
@@ -510,6 +562,7 @@ func Merge(a, b *State) *State {
 	sort.Slice(out.Schedules, func(i, j int) bool { return out.Schedules[i].Created.Before(out.Schedules[j].Created) })
 
 	out.Timers = mergeTimers(a.Timers, b.Timers)
+	out.Budgets = mergeBudgets(a.Budgets, b.Budgets)
 	// Gasta num dos ficheiros = gasta: apagar um não a devolve.
 	out.EmergencyUsed = a.EmergencyUsed
 	if b.EmergencyUsed != nil && (out.EmergencyUsed == nil || b.EmergencyUsed.Before(*out.EmergencyUsed)) {

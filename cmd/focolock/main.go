@@ -17,6 +17,7 @@ import (
 	"github.com/pedroivy/focolock/internal/guard"
 	"github.com/pedroivy/focolock/internal/sites"
 	"github.com/pedroivy/focolock/internal/state"
+	"github.com/pedroivy/focolock/internal/watcher"
 )
 
 const usage = `focolock — bloqueador de sites que não dá pra burlar fechando o app
@@ -32,11 +33,15 @@ Uso:
   focolock temporizador --periodos 06:00-12:00=10,18:00-23:59=10 [--nome redes] x.com
                                                     sempre bloqueado, com N minutos livres por período
   focolock usar <id> <período>                      gasta os minutos de um período (1, 2, …)
+  focolock limite --minutos 10 [--nome ia] chatgpt.com
+                                                    limite diário (como no iPhone): o tempo com o
+                                                    site à frente desconta de 10 min por dia; acabou,
+                                                    fica bloqueado até à meia-noite
   focolock status                                   mostra o que está bloqueado
   focolock abrir                                    abre a janela do app
   focolock adiar <id> 60                            adia o bloqueio de hoje de um agendamento
                                                     (antes de começar, até 60 min, 1 vez por dia)
-  focolock remover <id>                             remove um agendamento ou temporizador (após 24h)
+  focolock remover <id>                             remove um agendamento, temporizador ou limite (após 24h)
 
   sudo focolock instalar                            instala/atualiza o serviço
   sudo focolock desinstalar                         só funciona sem bloqueios ativos
@@ -44,7 +49,7 @@ Uso:
 Sites: "internet" bloqueia toda a internet e "adulto" todos os sites de conteúdo
 adulto (lista embutida, ~77 mil); --exceto lista os sites que continuam a
 funcionar (vale em bloquear, agendar e temporizador). Para ter só uns minutos
-por dia num site permitido, junte um temporizador para esse site.
+por dia num site permitido, junte um limite diário para esse site.
 Dias: dom seg ter qua qui sex sab, intervalos (seg-sex), listas (sab,dom) ou "todos".
 Bloqueios não podem ser cancelados nem encurtados. Pense antes de confirmar.
 `
@@ -69,6 +74,10 @@ func main() {
 		err = cmdEmergency(args)
 	case "usar", "use":
 		err = cmdTimerUse(args)
+	case "limite", "limit":
+		err = cmdBudget(args)
+	case "vigiar":
+		err = watcher.Run()
 	case "status", "st":
 		err = cmdStatus()
 	case "abrir", "open", "app":
@@ -277,6 +286,33 @@ func cmdTimer(args []string) error {
 	return nil
 }
 
+func cmdBudget(args []string) error {
+	fs := flag.NewFlagSet("limite", flag.ExitOnError)
+	minutos := fs.Int("minutos", 0, "minutos por dia")
+	nome := fs.String("nome", "", "nome do limite")
+	yes := fs.Bool("s", false, "não pedir confirmação")
+	_ = fs.Parse(args)
+	if *minutos <= 0 || len(fs.Args()) == 0 {
+		return fmt.Errorf("uso: focolock limite --minutos 10 chatgpt.com")
+	}
+	prompt := fmt.Sprintf("Limitar %s a %d min por dia? Remover depois leva %v.",
+		strings.Join(fs.Args(), ", "), *minutos, state.RemovalDelay)
+	if !confirm(prompt, *yes) {
+		return fmt.Errorf("cancelado")
+	}
+	resp, err := api.Call(api.Request{
+		Cmd: api.CmdBudgetAdd, Sites: fs.Args(), Name: *nome, Minutes: *minutos, TZ: localTZ(),
+	}, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	fmt.Println(resp.Message)
+	return nil
+}
+
+// mmss: 125 -> "2:05".
+func mmss(secs int) string { return fmt.Sprintf("%d:%02d", secs/60, secs%60) }
+
 func cmdDelay(args []string) error {
 	if len(args) != 2 {
 		return fmt.Errorf("uso: focolock adiar <id do agendamento> <minutos, até %d>", state.MaxDelay)
@@ -403,6 +439,32 @@ func cmdStatus() error {
 				}
 				fmt.Printf("      %d. %s–%s  %d min  %s\n", i+1, state.FormatHHMM(p.From), state.FormatHHMM(p.To), p.Minutes, label)
 			}
+		}
+	}
+	if len(st.Budgets) > 0 {
+		fmt.Println("\nLimites diários:")
+		for _, b := range st.Budgets {
+			name := b.Name
+			if name == "" {
+				name = "-"
+			}
+			left := b.Remaining(resp.Now)
+			label := "aberto"
+			switch {
+			case left == 0:
+				label = "acabou por hoje"
+			case resp.Watcher == nil || !resp.Watcher.OK:
+				label = "bloqueado (vigia parado)"
+			}
+			fmt.Printf("   %s  %-12s %s  usado %s de %d:00, restam %s  %s", b.ID, name, strings.Join(b.Sites, ", "),
+				mmss(b.UsedToday(resp.Now)), b.Minutes, mmss(left), label)
+			if b.RemoveAfter != nil {
+				fmt.Printf("  (sai em %s)", b.RemoveAfter.Local().Format("02/01 15:04"))
+			}
+			fmt.Println()
+		}
+		if w := resp.Watcher; w != nil && w.Problem != "" {
+			fmt.Println("   ⚠️ ", w.Problem)
 		}
 	}
 	return nil
