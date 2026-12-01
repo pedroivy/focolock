@@ -47,8 +47,14 @@ carregue em "Bloquear todo o conteúdo adulto…" e adicione os sites que devem
 continuar a abrir, cada um **sem limite** ou **com X minutos por dia**. Depois,
 o mesmo cartão mostra as listas e deixa acrescentar ou tirar sites: tirar vale
 já; acrescentar um site sem limite (ou desligar o bloqueio) só vale 24 horas
-depois. No cartão Temporizador, **Limite por dia** põe minutos por dia em
-qualquer site. No Terminal, o site `adulto` com `--exceto`.
+depois. Os sites com limite têm o botão **Usar** no próprio cartão.
+
+**Limite de tempo por dia:** no cartão com esse nome, "Adicionar site com
+limite" põe X minutos por dia em qualquer site (ex.: chatgpt.com, youtube.com).
+O site fica bloqueado e o botão **Usar** abre-o durante esses minutos, uma vez
+por dia. No Terminal: `focolock temporizador --periodos 00:00-23:59=30 chatgpt.com`.
+
+No Terminal, o conteúdo adulto é o site `adulto`, com `--exceto`.
 Ficam bloqueados todos os sites de uma lista com ~77 mil domínios de conteúdo
 adulto ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), extensão
 "porn", licença MIT), embutida no programa: funciona sem internet e não há um
