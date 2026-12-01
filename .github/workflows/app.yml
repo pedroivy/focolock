@@ -16,7 +16,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-14
+    # macos-latest: as imagens antigas (ex.: macos-14) deixam de existir e o
+    # workflow era cancelado sem correr.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
