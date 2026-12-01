@@ -37,17 +37,27 @@ struct Resp: Decodable {
     let now: String?
     let active: [String]?
     let allow: [String]?
+    let watcher: WatcherDTO?
     let state: StateDTO?
+}
+
+/// Estado do vigia que mede o tempo dos limites diários.
+struct WatcherDTO: Decodable {
+    let ok: Bool
+    let app: String?
+    let host: String?
+    let problem: String?
 }
 
 struct StateDTO: Decodable {
     let locks: [LockDTO]?
     let schedules: [SchedDTO]?
     let timers: [TimerDTO]?
+    let budgets: [BudgetDTO]?
     let emergencyUsed: String?
 
     enum CodingKeys: String, CodingKey {
-        case locks, schedules, timers
+        case locks, schedules, timers, budgets
         case emergencyUsed = "emergency_used"
     }
 }
@@ -96,6 +106,37 @@ struct TimerDTO: Decodable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, name, sites, allow, periods, tz, uses
         case removeAfter = "remove_after"
+    }
+}
+
+/// Limite diário (como no iPhone): um saldo de minutos por dia que só gasta
+/// enquanto o site está à frente no ecrã.
+struct BudgetDTO: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let sites: [String]
+    let minutes: Int
+    let tz: String
+    let used: [String: Int]?
+    let removeAfter: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, sites, minutes, tz, used
+        case removeAfter = "remove_after"
+    }
+
+    func day(_ now: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: tz) ?? .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: now)
+    }
+    func usedToday(_ now: Date) -> Int { used?[day(now)] ?? 0 }
+    func remaining(_ now: Date) -> Int { max(0, minutes * 60 - usedToday(now)) }
+    func matches(_ host: String?) -> Bool {
+        guard let h = host?.lowercased(), !h.isEmpty else { return false }
+        return sites.contains { h == $0 || h.hasSuffix("." + $0) }
     }
 }
 
@@ -255,6 +296,27 @@ final class Model: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    func addBudget(sites: [String], minutes: Int, name: String) async -> Bool {
+        do {
+            let r = try await call(["cmd": "budget_add", "sites": sites, "minutes": minutes, "name": name])
+            toast = r.message
+            remember(sites)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func removeBudget(_ id: String) async {
+        do {
+            let r = try await call(["cmd": "budget_remove", "id": id])
+            toast = r.message
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -1335,12 +1397,10 @@ extension Model {
         return true
     }
 
-    /// Limite por dia: o site fica sempre bloqueado, com N minutos por dia
-    /// (usados de uma vez, com o botão "Usar").
+    /// Limite por dia (como no iPhone): N minutos por dia, gastos aos
+    /// bocados, só enquanto o site está à frente no ecrã.
     func addDailyLimit(site: String, minutes: Int, adultSite: Bool) async -> Bool {
-        await addTimer(sites: [site], allow: [],
-                       periods: [["from": "00:00", "to": "23:59", "minutes": minutes]],
-                       name: (adultSite ? adultTimerPrefix : "") + site)
+        await addBudget(sites: [site], minutes: minutes, name: (adultSite ? adultTimerPrefix : "") + site)
     }
 }
 
@@ -1352,6 +1412,7 @@ struct AdultCard: View {
     @State private var turningOff = false
     @State private var using: TimerDTO?
     @State private var removing: TimerDTO?
+    @State private var removingBudget: BudgetDTO?
 
     enum AddMode: String, Identifiable {
         case free, limited
@@ -1368,8 +1429,12 @@ struct AdultCard: View {
     }
     /// Exceções do bloqueio mais recente que ainda esperam pelas 24 horas.
     private var freeLater: [String] { (current.last?.allow ?? []).filter { !freeNow.contains($0) }.sorted() }
+    /// Limites antigos (temporizador com botão "Usar"), de versões anteriores.
     private var limited: [TimerDTO] {
         (model.resp?.state?.timers ?? []).filter { $0.name.hasPrefix(adultTimerPrefix) && $0.removeAfter == nil }
+    }
+    private var budgets: [BudgetDTO] {
+        (model.resp?.state?.budgets ?? []).filter { $0.name.hasPrefix(adultTimerPrefix) && $0.removeAfter == nil }
     }
 
     var body: some View {
@@ -1412,12 +1477,16 @@ struct AdultCard: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Com limite de tempo").font(.subheadline).foregroundStyle(.secondary)
-                    if limited.isEmpty {
+                    if limited.isEmpty && budgets.isEmpty {
                         Text("Nenhum").foregroundStyle(.secondary)
                     } else {
+                        if !budgets.isEmpty { WatcherBanner() }
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
                             let now = model.now
                             VStack(spacing: 8) {
+                                ForEach(budgets) { b in
+                                    BudgetRow(budget: b, now: now, onRemove: { removingBudget = b })
+                                }
                                 ForEach(limited) { t in
                                     DailyLimitRow(timer: t, now: now, onUse: { using = t }, onRemove: { removing = t })
                                 }
@@ -1440,7 +1509,7 @@ struct AdultCard: View {
             AdultSetupView().environmentObject(model)
         }
         .sheet(item: $adding) { mode in
-            AddAdultSiteView(limited: mode == .limited, current: current, taken: freeNow + freeLater + limited.flatMap { $0.sites })
+            AddAdultSiteView(limited: mode == .limited, current: current, taken: freeNow + freeLater + limited.flatMap { $0.sites } + budgets.flatMap { $0.sites })
                 .environmentObject(model)
         }
         .alert("Tirar \(dropping ?? "") dos sites sem limite?",
@@ -1457,6 +1526,7 @@ struct AdultCard: View {
             Text("Passa a ficar bloqueado já. Para voltar a pô-lo sem limite, demora 24 horas.")
         }
         .modifier(DailyLimitAlerts(using: $using, removing: $removing))
+        .modifier(BudgetRemoveAlert(removing: $removingBudget))
         .alert("Desligar o bloqueio do conteúdo adulto?", isPresented: $turningOff) {
             Button("Voltar", role: .cancel) {}
             Button("Pedir remoção", role: .destructive) {
@@ -1540,7 +1610,7 @@ struct AdultSetupView: View {
                 }
             }
 
-            Text("Os minutos de um site com limite usam-se de uma vez por dia, com o botão “Usar” neste cartão. Tirar um site da lista vale logo; acrescentar ou desligar o bloqueio demora 24 horas.")
+            Text("Os minutos de um site com limite gastam-se aos bocados, como no iPhone: só contam enquanto o site está à frente no ecrã (pode usar 1 min agora e 3 mais logo). Acabados, fica bloqueado até à meia-noite. Tirar um site da lista vale logo; acrescentar ou desligar o bloqueio demora 24 horas.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1611,7 +1681,7 @@ struct AddAdultSiteView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: limited ? "Site com limite de tempo" : "Site sem limite").font(.title2.weight(.bold))
             Text(verbatim: limited
-                 ? "O site continua bloqueado, mas pode abri-lo durante alguns minutos por dia (de uma vez), com o botão “Usar”. Começa a valer já."
+                 ? "O site abre, com alguns minutos por dia que só contam enquanto está à frente no ecrã (como no iPhone). Acabados, fica bloqueado até à meia-noite. Começa a valer já."
                  : "O site passa a abrir sempre, sem limite. Para evitar decisões de impulso, só passa a abrir 24 horas depois.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -1669,7 +1739,7 @@ struct DailyLimitView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Limite por dia").font(.title2.weight(.bold))
-            Text("Os sites ficam sempre bloqueados, com alguns minutos por dia para usar de uma vez, com o botão “Usar”. Serve para qualquer site (ex.: chatgpt.com, youtube.com, instagram.com).")
+            Text("Como no iPhone: o site abre normalmente e o tempo em que está à frente no ecrã desconta dos minutos do dia (pode usar 1 min agora, 3 mais logo…). Acabados, fica bloqueado até à meia-noite. Serve para qualquer site (ex.: chatgpt.com, youtube.com, instagram.com).")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1718,7 +1788,7 @@ struct DailyLimitView: View {
                 }
             }
         } message: {
-            Text("Ficam bloqueados a partir de agora.")
+            Text("Os minutos começam a contar já, sempre que o site estiver à frente no ecrã.")
         }
     }
 
@@ -1830,21 +1900,30 @@ struct DailyLimitsCard: View {
     @State private var showNew = false
     @State private var using: TimerDTO?
     @State private var removing: TimerDTO?
+    @State private var removingBudget: BudgetDTO?
 
+    /// Limites antigos (temporizador com botão "Usar"), de versões anteriores.
     private var limits: [TimerDTO] {
         (model.resp?.state?.timers ?? []).filter { isDailyLimit($0) && !$0.name.hasPrefix(adultTimerPrefix) }
+    }
+    private var budgets: [BudgetDTO] {
+        (model.resp?.state?.budgets ?? []).filter { !$0.name.hasPrefix(adultTimerPrefix) }
     }
 
     var body: some View {
         Card(title: "Limite de tempo por dia") {
-            if limits.isEmpty {
-                Text("Ponha um limite em qualquer site (ex.: chatgpt.com, youtube.com, instagram.com): fica bloqueado e tem alguns minutos por dia, para usar de uma vez.")
+            if limits.isEmpty && budgets.isEmpty {
+                Text("Ponha um limite em qualquer site (ex.: chatgpt.com, youtube.com, instagram.com), como no iPhone: o tempo em que o site está à frente no ecrã desconta dos minutos do dia. Acabados, fica bloqueado até à meia-noite.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !budgets.isEmpty { WatcherBanner() }
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 let now = model.now
                 VStack(spacing: 8) {
+                    ForEach(budgets) { b in
+                        BudgetRow(budget: b, now: now, onRemove: { removingBudget = b })
+                    }
                     ForEach(limits) { t in
                         DailyLimitRow(timer: t, now: now, onUse: { using = t }, onRemove: { removing = t })
                     }
@@ -1861,5 +1940,95 @@ struct DailyLimitsCard: View {
             DailyLimitView().environmentObject(model)
         }
         .modifier(DailyLimitAlerts(using: $using, removing: $removing))
+        .modifier(BudgetRemoveAlert(removing: $removingBudget))
+    }
+}
+
+/// m:ss
+func mmss(_ secs: Int) -> String { String(format: "%d:%02d", secs / 60, secs % 60) }
+
+/// Uma linha de um limite diário: barra com o tempo usado e o que resta.
+struct BudgetRow: View {
+    @EnvironmentObject var model: Model
+    let budget: BudgetDTO
+    let now: Date
+    var onRemove: (() -> Void)? = nil
+
+    var body: some View {
+        let used = budget.usedToday(now)
+        let total = max(1, budget.minutes * 60)
+        let left = budget.remaining(now)
+        let watcher = model.resp?.watcher
+        let counting = left > 0 && (watcher?.ok ?? false) && budget.matches(watcher?.host)
+        let color: Color = left == 0 ? .red : (watcher?.ok ?? false) ? .green : .orange
+        HStack(spacing: 10) {
+            Circle().fill(color).frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(budget.sites.map(siteLabel).joined(separator: ", ")).fontWeight(.semibold)
+                    Spacer()
+                    if left == 0 {
+                        Text("Acabou por hoje · volta às 00:00").foregroundStyle(.red)
+                    } else if !(watcher?.ok ?? false) {
+                        Text("Bloqueado · vigia parado").foregroundStyle(.orange)
+                    } else {
+                        Text((counting ? "A contar · " : "") + "restam " + mmss(left))
+                            .font(.body.monospacedDigit().weight(counting ? .bold : .regular))
+                            .foregroundStyle(counting ? .green : .primary)
+                    }
+                }
+                ProgressView(value: Double(min(used, total)), total: Double(total))
+                    .tint(color)
+                HStack {
+                    Text("Usado \(mmss(used)) de \(budget.minutes) min por dia")
+                    if let r = parseDate(budget.removeAfter) {
+                        Text("· sai \(formatEnd(r))")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if let onRemove, budget.removeAfter == nil {
+                Button(action: onRemove) { Image(systemName: "trash") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Remover o limite (demora 24 horas)")
+            }
+        }
+        .font(.callout)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+    }
+}
+
+/// Aviso quando o vigia não consegue medir o tempo (e os limites bloqueiam).
+struct WatcherBanner: View {
+    @EnvironmentObject var model: Model
+
+    var body: some View {
+        if let w = model.resp?.watcher, !w.ok, let p = w.problem {
+            Label(p, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct BudgetRemoveAlert: ViewModifier {
+    @EnvironmentObject var model: Model
+    @Binding var removing: BudgetDTO?
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Remover este limite?",
+                   isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                   presenting: removing) { b in
+                Button("Voltar", role: .cancel) {}
+                Button("Pedir remoção", role: .destructive) { Task { await model.removeBudget(b.id) } }
+            } message: { _ in
+                Text("O limite continua durante mais 24 horas.")
+            }
     }
 }

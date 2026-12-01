@@ -30,6 +30,11 @@ const (
 	CmdTimerUse       = "timer_use"
 	CmdTimerRemove    = "timer_remove"
 	CmdTimerEmergency = "timer_emergency"
+	CmdBudgetAdd      = "budget_add"
+	CmdBudgetRemove   = "budget_remove"
+	// CmdWatchReport: o vigia diz o que está à frente no ecrã (só pelo socket
+	// e só do próprio binário instalado; ver daemon.verifyWatcher).
+	CmdWatchReport = "watch_report"
 )
 
 type Request struct {
@@ -57,8 +62,16 @@ type Request struct {
 	Periods []Period `json:"periods,omitempty"`
 	// timer_use: índice do período em Periods
 	Period int `json:"period,omitempty"`
-	// schedule_delay: minutos a adiar a janela de hoje
+	// schedule_delay: minutos a adiar a janela de hoje; budget_add: minutos por dia
 	Minutes int `json:"minutes,omitempty"`
+
+	// watch_report (vigia): app à frente (bundle id), site do separador ativo
+	// (ou o site da app, ex.: ChatGPT), se deu para ler o site, e segundos sem
+	// mexer no rato/teclado.
+	App      string `json:"app,omitempty"`
+	Host     string `json:"host,omitempty"`
+	Readable bool   `json:"readable,omitempty"`
+	Idle     int    `json:"idle,omitempty"`
 }
 
 // Period é um período de um temporizador como chega da app/CLI.
@@ -66,6 +79,15 @@ type Period struct {
 	From    string `json:"from"` // "HH:MM"
 	To      string `json:"to"`   // "HH:MM"; "23:59" ou "24:00" para o fim do dia
 	Minutes int    `json:"minutes"`
+}
+
+// WatcherStatus: estado do vigia que mede o tempo dos limites diários.
+type WatcherStatus struct {
+	OK      bool      `json:"ok"`
+	At      time.Time `json:"at,omitempty"` // último relatório
+	App     string    `json:"app,omitempty"`
+	Host    string    `json:"host,omitempty"`
+	Problem string    `json:"problem,omitempty"`
 }
 
 type Response struct {
@@ -76,9 +98,14 @@ type Response struct {
 	Active  []string  `json:"active,omitempty"`
 	Allow   []string  `json:"allow,omitempty"` // exceções ativas ao bloqueio da internet
 	// AdultAllow: exceções ativas ao bloqueio do conteúdo adulto.
-	AdultAllow []string     `json:"adultAllow,omitempty"`
-	Guarded    bool         `json:"guarded"`
-	State      *state.State `json:"state,omitempty"`
+	AdultAllow []string `json:"adultAllow,omitempty"`
+	// Watcher: estado do vigia (limites diários).
+	Watcher *WatcherStatus `json:"watcher,omitempty"`
+	// Track (resposta ao vigia): há limites diários; sem eles o vigia só
+	// diz que está vivo, sem ler o browser.
+	Track   bool         `json:"track,omitempty"`
+	Guarded bool         `json:"guarded"`
+	State   *state.State `json:"state,omitempty"`
 }
 
 // Call envia uma requisição ao daemon.
